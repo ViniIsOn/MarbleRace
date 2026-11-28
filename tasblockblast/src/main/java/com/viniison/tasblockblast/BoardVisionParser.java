@@ -774,12 +774,55 @@ public final class BoardVisionParser {
             return out;
         }
 
-        // 8-connected component labeling with 2-cell bridge radius so thin dark bevel borders
-        // between adjacent cubes (or diagonal corners!) ALWAYS stay in ONE single component,
-        // while a separate bottom banner ad stays in its own component and gets rejected!
-        int[][] compId = new int[TRAY_GH][TRAY_GW];
+        // Stage A: Erase any bottom-edge banner ad strip using tight 8-connectivity (radius 1)
+        // BEFORE bridging piece sub-blocks, so a banner ad never merges with a low piece!
+        int[][] adVis = new int[TRAY_GH][TRAY_GW];
         int[] qx = new int[TRAY_GW * TRAY_GH];
         int[] qy = new int[TRAY_GW * TRAY_GH];
+        for (int gy = 1; gy < TRAY_GH - 1; gy++) {
+            for (int gx = 1; gx < TRAY_GW - 1; gx++) {
+                if (!clean[gy][gx] || adVis[gy][gx] != 0) continue;
+                int head = 0, tail = 0;
+                qx[tail] = gx; qy[tail] = gy; tail++;
+                adVis[gy][gx] = 1;
+                int cMinX = gx, cMaxX = gx, cMinY = gy, cMaxY = gy;
+                long sumY = 0;
+                while (head < tail) {
+                    int cx = qx[head], cy = qy[head];
+                    head++;
+                    sumY += cy;
+                    if (cx < cMinX) cMinX = cx;
+                    if (cx > cMaxX) cMaxX = cx;
+                    if (cy < cMinY) cMinY = cy;
+                    if (cy > cMaxY) cMaxY = cy;
+                    for (int dy = -1; dy <= 1; dy++) {
+                        int ny = cy + dy;
+                        if (ny < 1 || ny >= TRAY_GH - 1) continue;
+                        for (int dx = -1; dx <= 1; dx++) {
+                            int nx = cx + dx;
+                            if (nx < 1 || nx >= TRAY_GW - 1) continue;
+                            if (clean[ny][nx] && adVis[ny][nx] == 0) {
+                                adVis[ny][nx] = 1;
+                                qx[tail] = nx; qy[tail] = ny; tail++;
+                            }
+                        }
+                    }
+                }
+                boolean touchesBottom = (cMaxY >= TRAY_GH - 2);
+                int cw = cMaxX - cMinX + 1;
+                float centY = (sumY / (float) Math.max(1, tail)) / TRAY_GH;
+                if (touchesBottom && cw > TRAY_GW * 0.68f && centY > 0.74f) {
+                    // Erase banner ad pixels completely!
+                    for (int i = 0; i < tail; i++) {
+                        clean[qy[i]][qx[i]] = false;
+                    }
+                }
+            }
+        }
+
+        // Stage B: Group the remaining piece blocks using generous bridge radius (4 grid cells)
+        // so dark bevel grooves between blue/violet cubes and diagonal corner gaps ALWAYS stay united!
+        int[][] compId = new int[TRAY_GH][TRAY_GW];
         int bestComp = -1;
         float bestCompScore = -1e9f;
         int bestMinX = 0, bestMaxX = 0, bestMinY = 0, bestMaxY = 0;
@@ -809,11 +852,10 @@ public final class BoardVisionParser {
                     if (cy < cMinY) cMinY = cy;
                     if (cy > cMaxY) cMaxY = cy;
 
-                    // 2-cell neighborhood bridges 1-px bevel gaps & keeps diagonal blocks united
-                    for (int dy = -2; dy <= 2; dy++) {
+                    for (int dy = -4; dy <= 4; dy++) {
                         int ny = cy + dy;
                         if (ny < 1 || ny >= TRAY_GH - 1) continue;
-                        for (int dx = -2; dx <= 2; dx++) {
+                        for (int dx = -4; dx <= 4; dx++) {
                             int nx = cx + dx;
                             if (nx < 1 || nx >= TRAY_GW - 1) continue;
                             if (clean[ny][nx] && compId[ny][nx] == 0) {
@@ -828,20 +870,10 @@ public final class BoardVisionParser {
 
                 if (count < 14) continue;
 
-                // Reject banner ads: any wide strip touching the very bottom edge (cMaxY >= TRAY_GH - 2)
-                // whose center sits near the bottom border and spans > 75% of slot width!
-                boolean touchesBottom = (cMaxY >= TRAY_GH - 2);
-                int cw = cMaxX - cMinX + 1;
-                int ch = cMaxY - cMinY + 1;
-                float centY = (sumY / (float) count) / TRAY_GH;
-                if (touchesBottom && cw > TRAY_GW * 0.72f && centY > 0.78f) {
-                    continue; // Banner ad strip rejected!
-                }
-
-                // Prefer sizable components centered horizontally & inside the middle of the slot
                 float centX = (sumX / (float) count) / TRAY_GW;
+                float centY = (sumY / (float) count) / TRAY_GH;
                 float centerDist = (float) Math.hypot(centX - 0.5f, (centY - 0.48f) * 1.1f);
-                float compScore = count - centerDist * 450f - (touchesBottom ? 250f : 0f);
+                float compScore = count - centerDist * 400f;
                 if (compScore > bestCompScore) {
                     bestCompScore = compScore;
                     bestComp = id;
@@ -892,7 +924,7 @@ public final class BoardVisionParser {
                 if (aspectErr > 0.30f) continue;
 
                 float avgCell = 0.5f * (cw + ch);
-                if (avgCell < boardCellPx * 0.24f || avgCell > boardCellPx * 0.78f) continue;
+                if (avgCell < boardCellPx * 0.24f || avgCell > boardCellPx * 0.66f) continue;
 
                 boolean[][] occ = new boolean[rows][cols];
                 float claritySum = 0f;
