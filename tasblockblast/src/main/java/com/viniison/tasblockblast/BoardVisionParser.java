@@ -147,77 +147,179 @@ public final class BoardVisionParser {
     }
 
     /**
-     * Automatically detects the 8x8 square Block Blast board and the 3-slot tray below it
-     * by combining dark-square boundary contrast with 8-fold internal grid periodicity.
+     * Automatically detects the 8x8 square Block Blast board and the 3-slot tray below it.
+     *
+     * Stage 1: Median outer-background estimation + horizontal/vertical contiguous projection
+     *          pinpoints the exact dark 8x8 board container (skipping narrow score text above).
+     * Stage 2: Exact 8-fold grid-line periodicity refinement trims the outer frame bezel down
+     *          to sub-2px alignment on the true 8x8 cells.
+     * Stage 3: Coarse-to-fine grid periodicity fallback for textured/gradient backgrounds.
      */
     public DetectedLayout autoDetectRegions(PixelSource src) {
         int w = src.getWidth();
         int h = src.getHeight();
 
-        // Sample outer background RGB near screen margins (above board & left/right edges)
-        float bgR = 0, bgG = 0, bgB = 0;
+        // Sample outer background RGB via median along left/right side margins & top/bottom safe strips
+        int[] bgRs = new int[64], bgGs = new int[64], bgBs = new int[64];
         int bgCnt = 0;
-        int[] sampleYs = { (int)(h * 0.08f), (int)(h * 0.12f), (int)(h * 0.88f), (int)(h * 0.93f) };
-        for (int sy : sampleYs) {
-            for (int sx : new int[]{ (int)(w * 0.06f), (int)(w * 0.50f), (int)(w * 0.94f) }) {
-                int c = src.getRgb(sx, sy);
-                bgR += (c >> 16) & 0xFF;
-                bgG += (c >> 8) & 0xFF;
-                bgB += c & 0xFF;
-                bgCnt++;
-            }
-        }
-        bgR /= Math.max(1, bgCnt);
-        bgG /= Math.max(1, bgCnt);
-        bgB /= Math.max(1, bgCnt);
-        float bgLum = lum(bgR, bgG, bgB);
-
-        float bestScore = -1e9f;
-        float bestLeft = w * 0.05f;
-        float bestTop = h * 0.24f;
-        float bestSize = w * 0.90f;
-
-        // Coarse search across realistic board widths (82%..96% of screen width) & top positions
-        int minSize = (int) (w * 0.80f);
-        int maxSize = (int) (w * 0.97f);
-        int stepSize = Math.max(6, w / 64);
-        int minTop = (int) (h * 0.14f);
-        int maxTop = (int) (h * 0.44f);
-        int stepTop = Math.max(6, h / 96);
-
-        for (int size = minSize; size <= maxSize; size += stepSize) {
-            int centerLeft = (w - size) / 2;
-            for (int top = minTop; top <= maxTop; top += stepTop) {
-                if (top + size > h * 0.78f) continue;
-                float sc = scoreBoardCandidate(src, centerLeft, top, size, bgR, bgG, bgB, bgLum);
-                if (sc > bestScore) {
-                    bestScore = sc;
-                    bestLeft = centerLeft;
-                    bestTop = top;
-                    bestSize = size;
+        for (int i = 0; i < 16; i++) {
+            int sy = Math.round(h * (0.14f + i * 0.045f));
+            for (int sx : new int[]{ Math.max(2, (int)(w * 0.015f)), Math.min(w - 3, (int)(w * 0.985f)) }) {
+                if (bgCnt < 64) {
+                    int c = src.getRgb(sx, sy);
+                    bgRs[bgCnt] = (c >> 16) & 0xFF;
+                    bgGs[bgCnt] = (c >> 8) & 0xFF;
+                    bgBs[bgCnt] = c & 0xFF;
+                    bgCnt++;
                 }
             }
         }
+        Arrays.sort(bgRs, 0, bgCnt);
+        Arrays.sort(bgGs, 0, bgCnt);
+        Arrays.sort(bgBs, 0, bgCnt);
+        float bgR = bgRs[bgCnt / 2];
+        float bgG = bgGs[bgCnt / 2];
+        float bgB = bgBs[bgCnt / 2];
+        float bgLum = lum(bgR, bgG, bgB);
 
-        // Fine search around best candidate (step 2px)
-        float fineBestScore = bestScore;
-        float fLeft = bestLeft, fTop = bestTop, fSize = bestSize;
-        int fineRange = Math.max(8, stepSize);
-        for (int ds = -fineRange; ds <= fineRange; ds += 2) {
-            float sz = bestSize + ds;
-            if (sz < w * 0.76f || sz > w * 0.99f) continue;
-            for (int dl = -6; dl <= 6; dl += 2) {
-                float lf = (w - sz) * 0.5f + dl;
-                if (lf < 0 || lf + sz > w) continue;
-                for (int dt = -fineRange; dt <= fineRange; dt += 2) {
-                    float tp = bestTop + dt;
-                    if (tp < h * 0.10f || tp + sz > h * 0.80f) continue;
-                    float sc = scoreBoardCandidate(src, lf, tp, sz, bgR, bgG, bgB, bgLum);
-                    if (sc > fineBestScore) {
-                        fineBestScore = sc;
-                        fLeft = lf;
-                        fTop = tp;
-                        fSize = sz;
+        // Stage 1: Contiguous non-background vertical projection (board spans ~85-95% width solidly)
+        int yStart = Math.round(h * 0.12f);
+        int yEnd = Math.round(h * 0.80f);
+        int bestRunStart = -1, bestRunLen = 0;
+        int curStart = -1;
+        int xSampleStart = Math.round(w * 0.16f);
+        int xSampleEnd = Math.round(w * 0.84f);
+        int xStep = Math.max(3, (xSampleEnd - xSampleStart) / 36);
+
+        for (int y = yStart; y <= yEnd; y++) {
+            int nonBg = 0, tot = 0;
+            for (int x = xSampleStart; x <= xSampleEnd; x += xStep) {
+                if (colorDist(src.getRgb(x, y), bgR, bgG, bgB) > 24f) nonBg++;
+                tot++;
+            }
+            boolean isBoardRow = (tot > 0 && (nonBg / (float) tot) >= 0.78f);
+            if (isBoardRow) {
+                if (curStart < 0) curStart = y;
+                int len = y - curStart + 1;
+                if (len > bestRunLen) {
+                    bestRunLen = len;
+                    bestRunStart = curStart;
+                }
+            } else {
+                curStart = -1;
+            }
+        }
+
+        float fLeft, fTop, fSize;
+        float fineBestScore;
+
+        if (bestRunLen >= w * 0.68f && bestRunLen <= w * 1.06f) {
+            int outerTop = bestRunStart;
+            int outerBot = bestRunStart + bestRunLen - 1;
+
+            // Horizontal projection inside [outerTop..outerBot] to get exact outerLeft..outerRight
+            int bestColStart = -1, bestColLen = 0, curCol = -1;
+            int yIn0 = outerTop + Math.max(4, bestRunLen / 16);
+            int yIn1 = outerBot - Math.max(4, bestRunLen / 16);
+            int yStep = Math.max(3, (yIn1 - yIn0) / 32);
+            for (int x = 0; x < w; x++) {
+                int nonBg = 0, tot = 0;
+                for (int y = yIn0; y <= yIn1; y += yStep) {
+                    if (colorDist(src.getRgb(x, y), bgR, bgG, bgB) > 24f) nonBg++;
+                    tot++;
+                }
+                if (tot > 0 && (nonBg / (float) tot) >= 0.78f) {
+                    if (curCol < 0) curCol = x;
+                    int len = x - curCol + 1;
+                    if (len > bestColLen) {
+                        bestColLen = len;
+                        bestColStart = curCol;
+                    }
+                } else {
+                    curCol = -1;
+                }
+            }
+
+            float outerLeft = (bestColLen >= w * 0.68f) ? bestColStart : (w - bestRunLen) * 0.5f;
+            float outerW = (bestColLen >= w * 0.68f) ? bestColLen : bestRunLen;
+            float outerSize = Math.min(outerW, bestRunLen);
+            float baseLeft = outerLeft + (outerW - outerSize) * 0.5f;
+            float baseTop = outerTop + (bestRunLen - outerSize) * 0.5f;
+
+            // Stage 2: Exact bezel-trim & 8-fold internal grid-line lock (0..18px bezel inset)
+            fLeft = baseLeft;
+            fTop = baseTop;
+            fSize = outerSize;
+            fineBestScore = -1e9f;
+            int maxBezel = Math.min(22, Math.max(8, Math.round(outerSize * 0.045f)));
+
+            for (int inset = 0; inset <= maxBezel; inset++) {
+                float sz = outerSize - inset * 2f;
+                if (sz < w * 0.65f) break;
+                for (int dl = -2; dl <= 2; dl++) {
+                    for (int dt = -2; dt <= 2; dt++) {
+                        float lf = baseLeft + inset + dl;
+                        float tp = baseTop + inset + dt;
+                        float sc = scoreGridPeriodicity(src, lf, tp, sz);
+                        if (sc > fineBestScore) {
+                            fineBestScore = sc;
+                            fLeft = lf;
+                            fTop = tp;
+                            fSize = sz;
+                        }
+                    }
+                }
+            }
+            fineBestScore += 35f; // Strong projection lock confidence bonus
+        } else {
+            // Stage 3: Fallback coarse-to-fine scan for gradient/patterned backgrounds
+            float bestScore = -1e9f;
+            float bestLeft = w * 0.05f;
+            float bestTop = h * 0.24f;
+            float bestSize = w * 0.90f;
+
+            int minSize = (int) (w * 0.80f);
+            int maxSize = (int) (w * 0.97f);
+            int stepSize = Math.max(6, w / 64);
+            int minTop = (int) (h * 0.14f);
+            int maxTop = (int) (h * 0.44f);
+            int stepTop = Math.max(6, h / 96);
+
+            for (int size = minSize; size <= maxSize; size += stepSize) {
+                int centerLeft = (w - size) / 2;
+                for (int top = minTop; top <= maxTop; top += stepTop) {
+                    if (top + size > h * 0.78f) continue;
+                    float sc = scoreBoardCandidate(src, centerLeft, top, size, bgR, bgG, bgB, bgLum);
+                    if (sc > bestScore) {
+                        bestScore = sc;
+                        bestLeft = centerLeft;
+                        bestTop = top;
+                        bestSize = size;
+                    }
+                }
+            }
+
+            fineBestScore = bestScore;
+            fLeft = bestLeft;
+            fTop = bestTop;
+            fSize = bestSize;
+            int fineRange = Math.max(8, stepSize);
+            for (int ds = -fineRange; ds <= fineRange; ds += 2) {
+                float sz = bestSize + ds;
+                if (sz < w * 0.76f || sz > w * 0.99f) continue;
+                for (int dl = -6; dl <= 6; dl += 2) {
+                    float lf = (w - sz) * 0.5f + dl;
+                    if (lf < 0 || lf + sz > w) continue;
+                    for (int dt = -fineRange; dt <= fineRange; dt += 2) {
+                        float tp = bestTop + dt;
+                        if (tp < h * 0.10f || tp + sz > h * 0.80f) continue;
+                        float sc = scoreBoardCandidate(src, lf, tp, sz, bgR, bgG, bgB, bgLum);
+                        if (sc > fineBestScore) {
+                            fineBestScore = sc;
+                            fLeft = lf;
+                            fTop = tp;
+                            fSize = sz;
+                        }
                     }
                 }
             }
@@ -237,6 +339,36 @@ public final class BoardVisionParser {
 
         float conf = clamp01((fineBestScore + 10f) / 60f);
         return new DetectedLayout(boardRect, trayRect, conf);
+    }
+
+    /**
+     * Scores exact 8x8 alignment by measuring how cleanly the 7 internal vertical & horizontal
+     * grid dividers fall in dark gaps between the 8x8 cell centers.
+     */
+    private float scoreGridPeriodicity(PixelSource src, float left, float top, float size) {
+        float cell = size / 8f;
+        float dipSum = 0f;
+        int samples = 0;
+        for (int i = 1; i < 8; i++) {
+            int gx = Math.round(left + i * cell);
+            int gy = Math.round(top + i * cell);
+            for (int k = 0; k < 8; k++) {
+                int mx = Math.round(left + (k + 0.5f) * cell);
+                int my = Math.round(top + (k + 0.5f) * cell);
+                float lMid = lum(src.getRgb(mx, my));
+                float lV = lum(src.getRgb(gx, my));
+                float lH = lum(src.getRgb(mx, gy));
+                // Also compare immediate left/right of divider to confirm local dark valley
+                float lAdjV = 0.5f * (lum(src.getRgb(gx - Math.max(2, Math.round(cell * 0.15f)), my))
+                        + lum(src.getRgb(gx + Math.max(2, Math.round(cell * 0.15f)), my)));
+                float lAdjH = 0.5f * (lum(src.getRgb(mx, gy - Math.max(2, Math.round(cell * 0.15f))))
+                        + lum(src.getRgb(mx, gy + Math.max(2, Math.round(cell * 0.15f)))));
+                dipSum += clamp(lAdjV - lV, -12f, 32f) + clamp(lAdjH - lH, -12f, 32f);
+                dipSum += clamp(lMid - 0.5f * (lV + lH), -10f, 25f) * 0.35f;
+                samples++;
+            }
+        }
+        return dipSum / Math.max(1, samples);
     }
 
     private float scoreBoardCandidate(PixelSource src, float left, float top, float size,
