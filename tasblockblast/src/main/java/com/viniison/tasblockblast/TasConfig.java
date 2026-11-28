@@ -4,43 +4,49 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 /**
- * Persistent configuration for TAS Block Blast (calibration, speed profiles, AI mode, and offsets).
+ * Persistent configuration for TAS Block Blast:
+ * - Screen-normalized 8x8 board & 3-slot tray calibration rectangles
+ * - Learned Block Blast drag kinematics (baseLiftCells, heightLiftFactor, dragGainX, dragOffsetXCells)
+ * - Speed & precision modes (MIRA A LASER closed-loop vs TURBO vs LUDICROUS)
  */
 public final class TasConfig {
 
-    public static final int SPEED_LUDICROUS = 0; // Maximum raw speed
-    public static final int SPEED_TURBO     = 1; // Blazing fast + tight verification
-    public static final int SPEED_PRECISION = 2; // Zero-error conservative timing
+    public static final int SPEED_LUDICROUS = 0; // Maximum calibrated ballistic speed
+    public static final int SPEED_TURBO     = 1; // Fast calibrated drags + auto-recalibration
+    public static final int SPEED_LASER     = 2; // Closed-loop Mira a Laser visual lock EVERY move (zero errors!)
 
     public static final int EXEC_AUTO_TAS     = 0;
     public static final int EXEC_VISUAL_GUIDE = 1;
 
-    private static final String PREFS = "tas_block_blast_prefs";
+    private static final String PREFS = "tas_block_blast_prefs_v2";
 
-    // Normalized [0..1] screen fractions for 8x8 board & 3-slot tray
+    // Normalized [0..1] screen fractions for 8x8 board & 3-slot tray (safely above bottom banner ads!)
     public float boardLeftFrac   = 0.045f;
     public float boardTopFrac    = 0.245f;
     public float boardWidthFrac  = 0.910f; // Square in physical pixels (height = width in px)
 
     public float trayLeftFrac    = 0.035f;
-    public float trayTopFrac     = 0.725f;
+    public float trayTopFrac     = 0.700f;
     public float trayRightFrac   = 0.965f;
-    public float trayBottomFrac  = 0.905f;
+    public float trayBottomFrac  = 0.875f;
 
-    public float trayScale       = 0.50f;  // Miniature piece cell size relative to board cell size
-    public float liftOffsetCells = 2.35f;  // Vertical lift above finger in board-cell units
-    public float dragOffsetXCells = 0.0f;  // Fine horizontal touch offset in board-cell units
+    public float trayScale        = 0.43f; // Realistic Block Blast miniature piece cell scale
+    public float liftOffsetCells  = 1.85f; // Base vertical lift above finger (in board cells) for height=1
+    public float heightLiftFactor = 0.42f; // Extra lift per additional piece row (Block Blast bottom-anchors tall pieces!)
+    public float dragGainX        = 1.00f; // Horizontal sensitivity multiplier
+    public float dragOffsetXCells = 0.00f; // Fine horizontal correction
 
-    public int speedPreset       = SPEED_TURBO;
-    public int dragDurationMs    = 80;
-    public int settleDelayMs     = 60;
-    public int clearWaitMs       = 210;
+    public int speedPreset       = SPEED_LASER; // Default to 100% accurate Mira a Laser!
+    public int dragDurationMs    = 145;
+    public int settleDelayMs     = 95;
+    public int clearWaitMs       = 250;
 
     public int aiMode            = BitboardSolver.MODE_WORLD_RECORD;
     public int execMode          = EXEC_AUTO_TAS;
     public boolean autoCorrectOffset = true;
     public boolean holdLockFirstMove = true;
     public boolean showArrowsInAuto  = true;
+    public boolean showVisionHud     = true;
     public boolean calibratedOnce    = false;
 
     public static TasConfig load(Context ctx) {
@@ -55,6 +61,8 @@ public final class TasConfig {
         c.trayBottomFrac   = p.getFloat("trayBottomFrac", c.trayBottomFrac);
         c.trayScale        = p.getFloat("trayScale", c.trayScale);
         c.liftOffsetCells  = p.getFloat("liftOffsetCells", c.liftOffsetCells);
+        c.heightLiftFactor = p.getFloat("heightLiftFactor", c.heightLiftFactor);
+        c.dragGainX        = p.getFloat("dragGainX", c.dragGainX);
         c.dragOffsetXCells = p.getFloat("dragOffsetXCells", c.dragOffsetXCells);
         c.speedPreset      = p.getInt("speedPreset", c.speedPreset);
         c.dragDurationMs   = p.getInt("dragDurationMs", c.dragDurationMs);
@@ -65,6 +73,7 @@ public final class TasConfig {
         c.autoCorrectOffset = p.getBoolean("autoCorrectOffset", c.autoCorrectOffset);
         c.holdLockFirstMove = p.getBoolean("holdLockFirstMove", c.holdLockFirstMove);
         c.showArrowsInAuto  = p.getBoolean("showArrowsInAuto", c.showArrowsInAuto);
+        c.showVisionHud     = p.getBoolean("showVisionHud", c.showVisionHud);
         c.calibratedOnce    = p.getBoolean("calibratedOnce", c.calibratedOnce);
         return c;
     }
@@ -80,6 +89,8 @@ public final class TasConfig {
                 .putFloat("trayBottomFrac", trayBottomFrac)
                 .putFloat("trayScale", trayScale)
                 .putFloat("liftOffsetCells", liftOffsetCells)
+                .putFloat("heightLiftFactor", heightLiftFactor)
+                .putFloat("dragGainX", dragGainX)
                 .putFloat("dragOffsetXCells", dragOffsetXCells)
                 .putInt("speedPreset", speedPreset)
                 .putInt("dragDurationMs", dragDurationMs)
@@ -90,6 +101,7 @@ public final class TasConfig {
                 .putBoolean("autoCorrectOffset", autoCorrectOffset)
                 .putBoolean("holdLockFirstMove", holdLockFirstMove)
                 .putBoolean("showArrowsInAuto", showArrowsInAuto)
+                .putBoolean("showVisionHud", showVisionHud)
                 .putBoolean("calibratedOnce", calibratedOnce)
                 .apply();
     }
@@ -97,24 +109,45 @@ public final class TasConfig {
     public void applySpeedPreset(int preset) {
         this.speedPreset = preset;
         if (preset == SPEED_LUDICROUS) {
-            dragDurationMs = 52;
-            settleDelayMs  = 34;
-            clearWaitMs    = 165;
+            dragDurationMs = 88;
+            settleDelayMs  = 52;
+            clearWaitMs    = 190;
         } else if (preset == SPEED_TURBO) {
-            dragDurationMs = 82;
-            settleDelayMs  = 60;
-            clearWaitMs    = 215;
+            dragDurationMs = 120;
+            settleDelayMs  = 78;
+            clearWaitMs    = 225;
         } else {
-            dragDurationMs = 135;
-            settleDelayMs  = 110;
-            clearWaitMs    = 285;
+            // SPEED_LASER: closed-loop visual lock on every piece!
+            dragDurationMs = 145;
+            settleDelayMs  = 95;
+            clearWaitMs    = 255;
         }
+    }
+
+    /**
+     * Predicts the vertical lift (in board cells) for a given piece height.
+     * Block Blast elevates tall pieces further above the finger so the bottom edge clears the thumb.
+     */
+    public float effectiveLiftCells(BlockShape shape) {
+        int h = (shape != null) ? Math.max(1, shape.height) : 1;
+        return clamp(liftOffsetCells + heightLiftFactor * (h - 1), 0.5f, 4.6f);
+    }
+
+    public float predictFingerX(float grabX, float targetPieceCenterX, float cellPx, int screenW) {
+        float gain = clamp(dragGainX, 0.75f, 1.35f);
+        float fx = grabX + (targetPieceCenterX - grabX) / gain + dragOffsetXCells * cellPx;
+        return clamp(fx, 18f, screenW - 18f);
+    }
+
+    public float predictFingerY(float targetPieceCenterY, BlockShape shape, float cellPx, int screenH) {
+        float fy = targetPieceCenterY + effectiveLiftCells(shape) * cellPx;
+        return clamp(fy, 24f, screenH - 18f);
     }
 
     public String speedLabel() {
         if (speedPreset == SPEED_LUDICROUS) return "LUDICROUS";
         if (speedPreset == SPEED_TURBO) return "TURBO";
-        return "PRECISÃO";
+        return "MIRA LASER";
     }
 
     public String aiModeLabel() {

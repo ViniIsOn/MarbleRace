@@ -233,6 +233,7 @@ public final class TasCaptureService extends Service {
                         latestRowStride = rowStride;
                         latestPixelStride = pixelStride;
                         latestTimestampMs = System.currentTimeMillis();
+                        frameLock.notifyAll();
                     }
                 } catch (Throwable ignored) {
                 } finally {
@@ -293,11 +294,37 @@ public final class TasCaptureService extends Service {
     public CapturedFrame captureLatestFrame() {
         synchronized (frameLock) {
             if (latestRgba == null || latestTimestampMs == 0L) return null;
-            byte[] copy = new byte[latestRgba.length];
-            System.arraycopy(latestRgba, 0, copy, 0, latestRgba.length);
-            return new CapturedFrame(copy, capW, capH, latestRowStride, latestPixelStride,
-                    screenW, screenH, latestTimestampMs);
+            return snapshotLocked();
         }
+    }
+
+    /**
+     * Waits until a genuinely NEW screen frame (timestamp >= minTimestampMs) arrives from
+     * MediaProjection, or until timeoutMs elapses. Prevents reading stale pre-move frames!
+     */
+    public CapturedFrame waitForFreshFrame(long minTimestampMs, long timeoutMs) {
+        long deadline = System.currentTimeMillis() + Math.max(20L, timeoutMs);
+        synchronized (frameLock) {
+            while (latestTimestampMs < minTimestampMs) {
+                long rem = deadline - System.currentTimeMillis();
+                if (rem <= 0L) break;
+                try {
+                    frameLock.wait(rem);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+            if (latestRgba == null || latestTimestampMs == 0L) return null;
+            return snapshotLocked();
+        }
+    }
+
+    private CapturedFrame snapshotLocked() {
+        byte[] copy = new byte[latestRgba.length];
+        System.arraycopy(latestRgba, 0, copy, 0, latestRgba.length);
+        return new CapturedFrame(copy, capW, capH, latestRowStride, latestPixelStride,
+                screenW, screenH, latestTimestampMs);
     }
 
     private void releaseProjection() {

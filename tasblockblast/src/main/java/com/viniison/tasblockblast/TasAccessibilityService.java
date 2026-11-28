@@ -8,11 +8,13 @@ import android.os.HandlerThread;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
- * Ultra-fast, zero-overshoot Android AccessibilityService touch engine.
+ * High-precision Android AccessibilityService touch engine tuned specifically for real Block Blast:
  *
- * Uses eased micro-settle drag paths so Block Blast pieces stop dead-center over
- * the target 8x8 cell even during 50ms Ludicrous TAS swipes, plus optional API 26+
- * StrokeDescription(willContinue=true) closed-loop hold-and-calibrate gestures.
+ * 1. Explicit initial touch-down grab lock (so Unity/Block Blast 60Hz input NEVER drops a pickup)
+ * 2. Smooth eased travel + zero-velocity micro-settle before release (eliminates fling overshoot)
+ * 3. Closed-Loop Visual Servoing ("Mira a Laser"): holds the finger down using API 26+
+ *    StrokeDescription(willContinue=true), measures the ACTUAL lifted piece position on screen,
+ *    applies up to 2 live pixel-accurate micro-corrections, and drops ONLY when locked dead-center!
  */
 public final class TasAccessibilityService extends AccessibilityService {
 
@@ -20,13 +22,15 @@ public final class TasAccessibilityService extends AccessibilityService {
         void onFinished(boolean completed);
     }
 
-    public interface HoldCalibrateCallback {
+    public interface ServoMeasureCallback {
         /**
-         * Called while the finger is actively held at (holdX, holdY).
-         * Return float[]{finalFingerX, finalFingerY} to finish dropping the piece,
-         * or null to release at current hold position.
+         * Invoked while the finger is actively held at (curFingerX, curFingerY).
+         * Return float[]{nextFingerX, nextFingerY, lockedFlag} where lockedFlag >= 0.5f means
+         * target is locked dead-center (finish & release!), or lockedFlag < 0.5f means slide to
+         * (nextFingerX, nextFingerY) and re-check if hops remain.
+         * Return null to release immediately at current finger position.
          */
-        float[] onHoldMeasure(float holdX, float holdY);
+        float[] onHoldMeasure(float curFingerX, float curFingerY, int hopIndex);
         void onDone(boolean completed);
     }
 
@@ -57,7 +61,7 @@ public final class TasAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // Not needed for gesture injection
+        // Gesture-only service
     }
 
     @Override
@@ -78,15 +82,15 @@ public final class TasAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * Performs a precision drag-and-drop gesture with:
-     * 1. Initial grab lock (0.5px micro-hold at start so Block Blast always registers grab)
-     * 2. Fast cubic-eased travel toward destination
-     * 3. Micro-settle deceleration right over (endX, endY) eliminating fling inertia!
+     * Calibrated ballistic drag-and-drop with:
+     * - Guaranteed grab-lock phase at (startX, startY) so Block Blast always picks up the piece
+     * - Smooth S-curve travel
+     * - Zero-velocity micro-settle right over (endX, endY) before releasing
      */
     public boolean performPrecisionDrag(float startX, float startY, float endX, float endY,
                                         int durationMs, DragCallback callback) {
-        int clampedDur = Math.max(42, Math.min(500, durationMs));
-        Path path = buildZeroOvershootPath(startX, startY, endX, endY);
+        int clampedDur = Math.max(72, Math.min(550, durationMs));
+        Path path = buildBlockBlastDragPath(startX, startY, endX, endY);
 
         GestureDescription.StrokeDescription stroke =
                 new GestureDescription.StrokeDescription(path, 0, clampedDur, false);
@@ -108,93 +112,128 @@ public final class TasAccessibilityService extends AccessibilityService {
     }
 
     /**
-     * Closed-loop hold-and-measure drag using StrokeDescription.continueStroke() (API 26+):
-     * Grabs piece -> drags to (probeX, probeY) and holds finger down -> invokes onHoldMeasure()
-     * so MediaProjection measures exact lifted piece position -> continues straight to final target!
+     * Closed-Loop Visual Servoing Drag ("Mira a Laser"):
+     * Grabs piece at (startX, startY) -> drags smoothly to (initX, initY) keeping finger pressed ->
+     * runs up to maxHops live visual corrections via StrokeDescription.continueStroke() ->
+     * settles & releases directly over the target cell!
      */
-    public boolean performCalibratingDrag(float startX, float startY, float probeX, float probeY,
-                                          int approachMs, HoldCalibrateCallback callback) {
-        int dur1 = Math.max(65, Math.min(220, approachMs));
-        Path p1 = new Path();
-        p1.moveTo(startX, startY);
-        p1.lineTo(startX + 0.5f, startY - 0.5f);
-        p1.lineTo(probeX, probeY);
-
-        final GestureDescription.StrokeDescription stroke1 =
+    public boolean performClosedLoopServoDrag(float startX, float startY, float initX, float initY,
+                                              int approachMs, int maxHops,
+                                              ServoMeasureCallback callback) {
+        int dur1 = Math.max(100, Math.min(260, approachMs));
+        Path p1 = buildBlockBlastDragPath(startX, startY, initX, initY);
+        GestureDescription.StrokeDescription stroke1 =
                 new GestureDescription.StrokeDescription(p1, 0, dur1, true);
         GestureDescription g1 = new GestureDescription.Builder().addStroke(stroke1).build();
 
         return dispatchGesture(g1, new GestureResultCallback() {
             @Override
-            public void onCompleted(GestureDescription gestureDescription) {
-                float[] target = null;
-                try {
-                    target = callback.onHoldMeasure(probeX, probeY);
-                } catch (Throwable ignored) {}
-
-                float fx = (target != null && target.length >= 2) ? target[0] : probeX;
-                float fy = (target != null && target.length >= 2) ? target[1] : probeY;
-
-                Path p2 = buildZeroOvershootPath(probeX, probeY, fx, fy);
-                GestureDescription.StrokeDescription stroke2 = stroke1.continueStroke(p2, 0, 58, false);
-                GestureDescription g2 = new GestureDescription.Builder().addStroke(stroke2).build();
-                boolean ok = dispatchGesture(g2, new GestureResultCallback() {
-                    @Override
-                    public void onCompleted(GestureDescription gd) {
-                        callback.onDone(true);
-                    }
-
-                    @Override
-                    public void onCancelled(GestureDescription gd) {
-                        callback.onDone(false);
-                    }
-                }, gestureHandler);
-                if (!ok) callback.onDone(false);
+            public void onCompleted(GestureDescription gd) {
+                runServoHop(stroke1, initX, initY, 0, Math.max(1, maxHops), callback);
             }
 
             @Override
-            public void onCancelled(GestureDescription gestureDescription) {
+            public void onCancelled(GestureDescription gd) {
                 callback.onDone(false);
             }
         }, gestureHandler);
     }
 
+    private void runServoHop(GestureDescription.StrokeDescription prevStroke,
+                             float curX, float curY, int hop, int maxHops,
+                             ServoMeasureCallback callback) {
+        float[] res = null;
+        try {
+            res = callback.onHoldMeasure(curX, curY, hop);
+        } catch (Throwable ignored) {}
+
+        float nextX = (res != null && res.length >= 2) ? res[0] : curX;
+        float nextY = (res != null && res.length >= 2) ? res[1] : curY;
+        boolean locked = (res == null) || (res.length >= 3 && res[2] >= 0.5f);
+        boolean isLastHop = locked || (hop + 1 >= maxHops);
+
+        float moveDist = (float) Math.hypot(nextX - curX, nextY - curY);
+        int moveDur = (moveDist < 4f) ? 24 : Math.max(55, Math.min(130, Math.round(45 + moveDist * 0.22f)));
+
+        Path seg = buildCorrectionPath(curX, curY, nextX, nextY);
+        GestureDescription.StrokeDescription nextStroke =
+                prevStroke.continueStroke(seg, 0, moveDur, !isLastHop);
+        GestureDescription g = new GestureDescription.Builder().addStroke(nextStroke).build();
+
+        boolean dispatched = dispatchGesture(g, new GestureResultCallback() {
+            @Override
+            public void onCompleted(GestureDescription gd) {
+                if (isLastHop) {
+                    callback.onDone(true);
+                } else {
+                    runServoHop(nextStroke, nextX, nextY, hop + 1, maxHops, callback);
+                }
+            }
+
+            @Override
+            public void onCancelled(GestureDescription gd) {
+                callback.onDone(false);
+            }
+        }, gestureHandler);
+
+        if (!dispatched) {
+            callback.onDone(false);
+        }
+    }
+
     /**
-     * Builds a dense eased path whose velocity approaches zero at the end so Unity/Block Blast
-     * drop logic snaps cleanly to the target cell with zero touch-velocity drift.
+     * Dense path for grabbing a piece from the Block Blast tray and landing it smoothly:
+     * - First ~22% of gesture stays within 1.5px of grab point (guaranteed grab & pop-up!)
+     * - Middle ~56% glides smoothly to target
+     * - Final ~22% settles to ~0 velocity right at (x1, y1)
      */
-    private static Path buildZeroOvershootPath(float x0, float y0, float x1, float y1) {
+    private static Path buildBlockBlastDragPath(float x0, float y0, float x1, float y1) {
         Path path = new Path();
         path.moveTo(x0, y0);
-
         float dx = x1 - x0;
         float dy = y1 - y0;
-        float dist = (float) Math.hypot(dx, dy);
-        if (dist < 1f) {
-            path.lineTo(x1 + 0.3f, y1 + 0.3f);
+        if (Math.hypot(dx, dy) < 1.5f) {
+            path.lineTo(x1 + 0.5f, y1 - 0.5f);
             path.lineTo(x1, y1);
             return path;
         }
-
-        // Tiny grab-start anchor + eased fast travel + crisp micro-settle tail
-        final int steps = 16;
+        final int steps = 20;
         for (int i = 1; i <= steps; i++) {
             float u = i / (float) steps;
             float ease;
-            if (u < 0.12f) {
-                // Slow initial lift pickup (first ~12% of time stays near tray grab point)
-                float t = u / 0.12f;
-                ease = 0.03f * t * t;
-            } else if (u < 0.84f) {
-                // Smooth cubic ease-out travel
-                float t = (u - 0.12f) / 0.72f;
-                float inv = 1f - t;
-                ease = 0.03f + 0.965f * (1f - inv * inv * inv);
+            if (u <= 0.20f) {
+                // Firm touch-down grab registration in tray
+                float t = u / 0.20f;
+                ease = 0.015f * t;
+            } else if (u <= 0.80f) {
+                // Smooth cubic ease-in-out glide
+                float t = (u - 0.20f) / 0.60f;
+                float smooth = t * t * (3f - 2f * t);
+                ease = 0.015f + 0.975f * smooth;
             } else {
-                // Final 16% of gesture settles gently to exact target with ~0 velocity!
-                float t = (u - 0.84f) / 0.16f;
-                ease = 0.995f + 0.005f * t;
+                // Micro-settle tail right at destination (~0 release velocity)
+                float t = (u - 0.80f) / 0.20f;
+                ease = 0.990f + 0.010f * t;
             }
+            path.lineTo(x0 + dx * ease, y0 + dy * ease);
+        }
+        return path;
+    }
+
+    private static Path buildCorrectionPath(float x0, float y0, float x1, float y1) {
+        Path path = new Path();
+        path.moveTo(x0, y0);
+        float dx = x1 - x0;
+        float dy = y1 - y0;
+        if (Math.hypot(dx, dy) < 1f) {
+            path.lineTo(x0 + 0.25f, y0);
+            path.lineTo(x1, y1);
+            return path;
+        }
+        final int steps = 10;
+        for (int i = 1; i <= steps; i++) {
+            float u = i / (float) steps;
+            float ease = (u <= 0.78f) ? (float) (1.0 - Math.pow(1.0 - (u / 0.78f), 2.0)) * 0.99f : (0.99f + 0.01f * ((u - 0.78f) / 0.22f));
             path.lineTo(x0 + dx * ease, y0 + dy * ease);
         }
         return path;

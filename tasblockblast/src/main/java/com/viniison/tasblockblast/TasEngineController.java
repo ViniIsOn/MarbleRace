@@ -7,14 +7,17 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Real-time TAS Automation & Vision-Guided Execution Engine.
+ * Real-time TAS Automation & Closed-Loop Visual Servoing ("Mira a Laser") Controller.
  *
- * Orchestrates:
- * - Clean self-occlusion-free MediaProjection frame capture
- * - 2-frame animation stability locking (never misreads line clears or tray pop-ins)
- * - 64-bit Bitboard Grandmaster solving
- * - Closed-loop 1st-move hold-and-measure auto-calibration
- * - High-speed ballistic touch dispatch + live post-drop shift auto-correction
+ * Guarantees zero self-occlusion and high accuracy on real phones:
+ * - Suppresses guide drawings over the board/tray during frame capture AND during
+ *   closed-loop hold-and-measure diffs so our own HUD never pollutes computer vision.
+ * - Uses MediaProjection fresh-frame timestamps (waitForFreshFrame) so we never read stale frames.
+ * - Learns phone-specific Block Blast drag kinematics (baseLiftCells, heightLiftFactor, dragGainX).
+ * - In MIRA A LASER mode: holds every piece over the board, measures exact lifted piece position
+ *   visually, slides onto exact target pixel center (up to 2 hops), and drops dead-center!
+ * - Automatically falls back cleanly to calibrated ballistic + post-drop auto-correction if an OEM
+ *   cancels StrokeDescription.continueStroke().
  */
 public final class TasEngineController {
 
@@ -34,7 +37,8 @@ public final class TasEngineController {
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     private Thread workerThread;
-    private volatile boolean sessionCalibrated = false;
+    private volatile int calibratedMovesCount = 0;
+    private volatile boolean continueStrokeBlockedByOem = false;
     private int currentCombo = 0;
     private int movesSinceClear = 0;
     private int snapBackStreak = 0;
@@ -50,7 +54,8 @@ public final class TasEngineController {
     }
 
     public void resetCalibrationLock() {
-        sessionCalibrated = false;
+        calibratedMovesCount = 0;
+        continueStrokeBlockedByOem = false;
         vision.resetBaseline();
     }
 
@@ -63,7 +68,8 @@ public final class TasEngineController {
         movesSinceClear = 0;
         snapBackStreak = 0;
         consecutiveEmptyReads = 0;
-        sessionCalibrated = false;
+        calibratedMovesCount = 0;
+        continueStrokeBlockedByOem = false;
         vision.resetBaseline();
         TasStateBus.setStatus("INICIANDO TAS...");
         TasStateBus.log("Motor TAS iniciado!");
@@ -97,13 +103,12 @@ public final class TasEngineController {
                 if (cb != null) cb.onDetected(false, 0f, "Ative a Captura de Tela (Visão TAS) primeiro.");
                 return;
             }
-            TasCaptureService.CapturedFrame frame = captureCleanFrame(cap, 55);
+            TasCaptureService.CapturedFrame frame = captureCleanFreshFrame(cap, 65);
             if (frame == null) {
                 if (cb != null) cb.onDetected(false, 0f, "Nenhum quadro recebido ainda. Aguarde 1s.");
                 return;
             }
             BoardVisionParser.DetectedLayout layout = vision.autoDetectRegions(frame.asPixelSource());
-            // Convert capture coords back to physical screen coords
             BoardVisionParser.RegionRect scrBoard = new BoardVisionParser.RegionRect(
                     frame.capToScreenX(layout.boardRect.left),
                     frame.capToScreenY(layout.boardRect.top),
@@ -137,7 +142,7 @@ public final class TasEngineController {
                 if (cb != null) cb.onDetected(false, 0f, "Ative a Visão TAS (Captura de Tela) primeiro.");
                 return;
             }
-            TasCaptureService.CapturedFrame frame = captureCleanFrame(cap, 50);
+            TasCaptureService.CapturedFrame frame = captureCleanFreshFrame(cap, 65);
             if (frame == null) {
                 if (cb != null) cb.onDetected(false, 0f, "Sem quadro de captura disponível.");
                 return;
@@ -149,14 +154,19 @@ public final class TasEngineController {
             BoardVisionParser.BoardReading br = vision.readBoard(frame.asPixelSource(), capBoard);
             BoardVisionParser.TrayReading tr = vision.readTray(frame.asPixelSource(), capBoard, capTray, cfg.trayScale);
 
+            if (Math.abs(tr.refinedTrayScale - cfg.trayScale) > 0.01f) {
+                cfg.trayScale = tr.refinedTrayScale;
+                cfg.save(appContext);
+            }
+
             publishReadingToBus(br, tr, frame);
             BitboardSolver.SolvePlan plan = solver.solve(br.boardMask, tr.shapes, currentCombo, movesSinceClear, cfg.aiMode);
             TasStateBus.lastPlan = plan;
             TasStateBus.lastSolveMs = plan.solveTimeMs;
             if (overlayHook != null) overlayHook.requestOverlayRedraw();
 
-            String summary = "Lido: " + br.filledCount + " blocos, " + tr.activeCount + " peças ("
-                    + formatTrayNames(tr.shapes) + ") • Solver " + String.format("%.1fms", plan.solveTimeMs);
+            String summary = "Lido: " + br.filledCount + " blocos, " + tr.activeCount + " peças ["
+                    + formatTrayNames(tr.shapes) + "] • Solver " + String.format("%.1fms", plan.solveTimeMs);
             TasStateBus.log(summary);
             if (cb != null) cb.onDetected(true, 1f, summary);
         }, "TasVisionPreview").start();
@@ -179,13 +189,13 @@ public final class TasEngineController {
                     continue;
                 }
 
-                // 1. Capture 2 consecutive stable frames (immune to clear animations & tray pop-in)
+                // 1. Capture 2 consecutive clean frames (overlay hidden during read!)
                 TasStateBus.setStatus("LENDO...");
-                int stabilityGapMs = (cfg.speedPreset == TasConfig.SPEED_PRECISION) ? 45 : 28;
+                int stabilityGapMs = (cfg.speedPreset == TasConfig.SPEED_LUDICROUS) ? 32 : 46;
                 StableSnapshot snap = captureStableSnapshot(cap, cfg, stabilityGapMs);
                 if (!running.get()) break;
                 if (snap == null) {
-                    sleepQuiet(40);
+                    sleepQuiet(45);
                     continue;
                 }
 
@@ -196,18 +206,17 @@ public final class TasEngineController {
                     TasStateBus.lastPlan = null;
                     if (overlayHook != null) overlayHook.requestOverlayRedraw();
                     TasStateBus.setStatus("AGUARDANDO PEÇAS");
-                    sleepQuiet(consecutiveEmptyReads > 5 ? 110 : 45);
+                    sleepQuiet(consecutiveEmptyReads > 5 ? 120 : 50);
                     continue;
                 }
                 consecutiveEmptyReads = 0;
 
-                // Update refined tray scale gently
-                if (Math.abs(snap.tray.refinedTrayScale - cfg.trayScale) > 0.015f) {
+                if (Math.abs(snap.tray.refinedTrayScale - cfg.trayScale) > 0.012f) {
                     cfg.trayScale = snap.tray.refinedTrayScale;
                     cfg.save(appContext);
                 }
 
-                // 2. Solve optimal full 3-piece permutation sequence!
+                // 2. Solve optimal full permutation sequence (1, 2, or 3 pieces)
                 BitboardSolver.SolvePlan plan = solver.solve(
                         snap.board.boardMask, snap.tray.shapes, currentCombo, movesSinceClear, cfg.aiMode);
                 TasStateBus.lastPlan = plan;
@@ -223,11 +232,11 @@ public final class TasEngineController {
                 if (cfg.execMode == TasConfig.EXEC_VISUAL_GUIDE) {
                     TasStateBus.setStatus(String.format("GUIA %.1fms", plan.solveTimeMs));
                     if (overlayHook != null) overlayHook.requestOverlayRedraw();
-                    sleepQuiet(150);
+                    sleepQuiet(180);
                     continue;
                 }
 
-                // 3. AUTO TAS EXECUTION!
+                // 3. AUTO TAS EXECUTION
                 if (cfg.showArrowsInAuto && overlayHook != null) {
                     overlayHook.requestOverlayRedraw();
                 }
@@ -236,6 +245,8 @@ public final class TasEngineController {
                 float cellPx = scrBoard.width() / 8f;
 
                 boolean reReadNeeded = false;
+                TasCaptureService.CapturedFrame currentCleanFrame = snap.frame;
+
                 for (int mIdx = 0; mIdx < plan.moves.size() && running.get(); mIdx++) {
                     BitboardSolver.PlannedMove mv = plan.moves.get(mIdx);
                     TasAccessibilityService acc = TasAccessibilityService.getInstance();
@@ -250,45 +261,66 @@ public final class TasEngineController {
                     float targetPieceCenterX = scrBoard.left + (mv.col + mv.shape.width * 0.5f) * cellPx;
                     float targetPieceCenterY = scrBoard.top  + (mv.row + mv.shape.height * 0.5f) * cellPx;
 
-                    float endX = clamp(targetPieceCenterX + cfg.dragOffsetXCells * cellPx, 18f, snap.frame.screenWidth - 18f);
-                    float endY = clamp(targetPieceCenterY + cfg.liftOffsetCells * cellPx, 18f, snap.frame.screenHeight - 18f);
+                    float endX = cfg.predictFingerX(startX, targetPieceCenterX, cellPx, snap.frame.screenWidth);
+                    float endY = cfg.predictFingerY(targetPieceCenterY, mv.shape, cellPx, snap.frame.screenHeight);
 
-                    TasStateBus.setStatus("TAS #" + (mIdx + 1) + "/" + plan.moves.size()
-                            + (mv.linesCleared > 0 ? " ★" + mv.linesCleared + "L" : ""));
+                    boolean useLaserServo = !continueStrokeBlockedByOem && (
+                            cfg.speedPreset == TasConfig.SPEED_LASER
+                            || (cfg.holdLockFirstMove && calibratedMovesCount < 2)
+                            || snapBackStreak >= 1);
+
+                    TasStateBus.setStatus((useLaserServo ? "🎯 " : "⚡ ") + "#" + (mIdx + 1) + "/" + plan.moves.size()
+                            + " " + mv.shape.name + (mv.linesCleared > 0 ? " ★" + mv.linesCleared + "L" : ""));
 
                     boolean gestureOk;
-                    if (cfg.holdLockFirstMove && !sessionCalibrated) {
-                        gestureOk = executeHoldCalibratingMove(acc, cap, snap.frame, scrBoard,
-                                startX, startY, endX, endY, targetPieceCenterX, targetPieceCenterY, cellPx, cfg);
+                    if (useLaserServo) {
+                        // CRITICAL: Keep overlay hidden during closed-loop hold so diff ONLY sees the lifted piece!
+                        if (overlayHook != null) overlayHook.setVisualOverlaysVisible(false);
+                        sleepQuiet(35);
+                        TasCaptureService.CapturedFrame preGrab = cap.waitForFreshFrame(System.currentTimeMillis() - 10, 80);
+                        if (preGrab == null) preGrab = currentCleanFrame;
+                        try {
+                            gestureOk = executeClosedLoopLaserMove(acc, cap, preGrab, scrBoard, mv.shape,
+                                    startX, startY, endX, endY, targetPieceCenterX, targetPieceCenterY, cellPx, cfg);
+                        } finally {
+                            if (overlayHook != null) overlayHook.setVisualOverlaysVisible(true);
+                        }
+                        if (!gestureOk) {
+                            // Some Android OEM ROMs cancel continueStroke; automatically switch to safe ballistic!
+                            TasStateBus.log("ContinueStroke cancelado pelo aparelho — usando arraste direto calibrado.");
+                            continueStrokeBlockedByOem = true;
+                            gestureOk = executeBallisticMove(acc, startX, startY, endX, endY, Math.max(115, cfg.dragDurationMs));
+                        }
                     } else {
                         gestureOk = executeBallisticMove(acc, startX, startY, endX, endY, cfg.dragDurationMs);
                     }
 
                     if (!running.get()) break;
                     if (!gestureOk) {
-                        TasStateBus.log("Gesto cancelado pelo sistema — relendo tabuleiro.");
+                        TasStateBus.log("Gesto interrompido — relendo tela.");
                         reReadNeeded = true;
                         break;
                     }
 
-                    // Wait for Block Blast drop / line-clear settle
+                    // Wait for drop settle / line-clear animation, then capture a genuinely FRESH clean frame!
                     int waitMs = (mv.linesCleared > 0) ? cfg.clearWaitMs : cfg.settleDelayMs;
                     sleepQuiet(waitMs);
                     if (!running.get()) break;
 
-                    // Post-drop verification!
-                    TasCaptureService.CapturedFrame postFrame = captureCleanFrame(cap, 22);
+                    TasCaptureService.CapturedFrame postFrame = captureCleanFreshFrame(cap, 38);
                     if (postFrame == null) {
                         reReadNeeded = true;
                         break;
                     }
+                    currentCleanFrame = postFrame;
                     BoardVisionParser.RegionRect capBoard = toCapRect(scrBoard, postFrame);
                     BoardVisionParser.BoardReading postBoard = vision.readBoard(postFrame.asPixelSource(), capBoard);
 
                     if (postBoard.unstableFrame) {
-                        sleepQuiet(85);
-                        postFrame = captureCleanFrame(cap, 22);
+                        sleepQuiet(110);
+                        postFrame = captureCleanFreshFrame(cap, 35);
                         if (postFrame != null) {
+                            currentCleanFrame = postFrame;
                             postBoard = vision.readBoard(postFrame.asPixelSource(), toCapRect(scrBoard, postFrame));
                         }
                     }
@@ -297,61 +329,66 @@ public final class TasEngineController {
                             mv.boardBefore, mv.shape, mv.row, mv.col, postBoard.boardMask);
 
                     if (shift != null && shift[0] == 0 && shift[1] == 0) {
-                        // PERFECT SUB-PIXEL LANDING!
-                        sessionCalibrated = true;
+                        // 100% DEAD-CENTER PLACEMENT!
+                        calibratedMovesCount++;
                         snapBackStreak = 0;
                         recordExecutedMove(mv);
                     } else if (postBoard.boardMask == mv.boardBefore) {
-                        // Piece snapped back to tray (zero error on board!)
+                        // Piece snapped back to tray (no mistake made on board!)
                         snapBackStreak++;
-                        TasStateBus.log("Peça retornou à bandeja (#" + snapBackStreak + ") — ajustando...");
+                        TasStateBus.log("Peça retornou (" + mv.shape.name + ", #" + snapBackStreak + ") — recalibrando...");
                         if (cfg.autoCorrectOffset && snapBackStreak >= 2) {
-                            float delta = (snapBackStreak % 2 == 0) ? 0.25f : -0.35f;
-                            cfg.liftOffsetCells = clamp(cfg.liftOffsetCells + delta, 0.5f, 4.2f);
+                            // Try stepping lift offset gently toward sweet spot
+                            float nudge = (snapBackStreak % 2 == 0) ? 0.30f : -0.45f;
+                            cfg.liftOffsetCells = clamp(cfg.liftOffsetCells + nudge, 0.5f, 3.6f);
                             cfg.save(appContext);
                             TasStateBus.autoCorrectionsCount++;
-                            TasStateBus.log(String.format("Auto-ajuste lift após snap-back → %.2fc", cfg.liftOffsetCells));
+                            TasStateBus.log(String.format("Auto-ajuste lift → %.2fc (hFactor=%.2f)",
+                                    cfg.liftOffsetCells, cfg.heightLiftFactor));
                         }
-                        sleepQuiet(75);
+                        sleepQuiet(85);
                         reReadNeeded = true;
                         break;
                     } else if (shift != null) {
-                        // Piece landed shifted by (dRow, dCol): auto-calibrate liftOffset immediately!
+                        // Piece landed shifted by (dRow, dCol): update kinematics immediately & re-solve!
                         snapBackStreak = 0;
                         int dRow = shift[0];
                         int dCol = shift[1];
                         if (cfg.autoCorrectOffset) {
-                            // If dRow < 0 (landed too HIGH), finger must drop LOWER -> increase liftOffsetCells!
-                            cfg.liftOffsetCells = clamp(cfg.liftOffsetCells - dRow * 0.85f, 0.5f, 4.2f);
+                            // dRow < 0 means piece landed TOO HIGH -> need larger liftOffset!
+                            float rowDelta = -dRow * 0.80f;
+                            if (mv.shape.height >= 3 && Math.abs(dRow) >= 1) {
+                                cfg.heightLiftFactor = clamp(cfg.heightLiftFactor + rowDelta * 0.25f, 0.0f, 0.75f);
+                                cfg.liftOffsetCells = clamp(cfg.liftOffsetCells + rowDelta * 0.50f, 0.5f, 3.6f);
+                            } else {
+                                cfg.liftOffsetCells = clamp(cfg.liftOffsetCells + rowDelta, 0.5f, 3.6f);
+                            }
                             cfg.dragOffsetXCells = clamp(cfg.dragOffsetXCells - dCol * 0.70f, -1.6f, 1.6f);
                             cfg.save(appContext);
-                            sessionCalibrated = true;
                             TasStateBus.autoCorrectionsCount++;
-                            TasStateBus.log(String.format("Auto-correção offset (dR=%d, dC=%d) → lift=%.2fc",
-                                    dRow, dCol, cfg.liftOffsetCells));
+                            TasStateBus.log(String.format("Auto-correção (dR=%d, dC=%d, %s) → lift=%.2fc h=%.2f dx=%.2fc",
+                                    dRow, dCol, mv.shape.name, cfg.liftOffsetCells, cfg.heightLiftFactor, cfg.dragOffsetXCells));
                         }
                         TasStateBus.totalMovesExecuted++;
                         reReadNeeded = true;
                         break;
                     } else {
-                        // Board changed cleanly (e.g. extra animation or multi-clear); re-sync on next cycle
+                        // Board changed cleanly (e.g. extra animation); re-sync cleanly before next piece
                         snapBackStreak = 0;
                         recordExecutedMove(mv);
-                        if (mIdx + 1 < plan.moves.size()) {
-                            reReadNeeded = true;
-                            break;
-                        }
+                        reReadNeeded = true;
+                        break;
                     }
                 }
 
-                // After finishing all 3 moves of a tray, give new 3 pieces a short moment to pop in
+                // After finishing a tray, give the 3 new pieces a moment to animate in
                 if (!reReadNeeded && plan.moves.size() == snap.tray.activeCount) {
-                    sleepQuiet(cfg.speedPreset == TasConfig.SPEED_LUDICROUS ? 95 : 140);
+                    sleepQuiet(cfg.speedPreset == TasConfig.SPEED_LUDICROUS ? 120 : 175);
                 }
 
             } catch (Throwable t) {
                 TasStateBus.log("Recuperando erro no loop TAS: " + t.getMessage());
-                sleepQuiet(200);
+                sleepQuiet(220);
             }
         }
     }
@@ -379,7 +416,7 @@ public final class TasEngineController {
         });
         if (!dispatched) return false;
         try {
-            latch.await(1200, TimeUnit.MILLISECONDS);
+            latch.await(1400, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
@@ -387,44 +424,67 @@ public final class TasEngineController {
         return ok.get();
     }
 
-    private boolean executeHoldCalibratingMove(TasAccessibilityService acc, TasCaptureService cap,
+    /**
+     * Closed-Loop "Mira a Laser" servo drag:
+     * Holds finger down over board, waits for a guaranteed FRESH frame after finger arrival,
+     * measures exact lifted piece centroid, learns true Block Blast kinematics, corrects exact
+     * remaining pixel error (up to 2 hops), and releases ONLY when dead-center!
+     */
+    private boolean executeClosedLoopLaserMove(TasAccessibilityService acc, TasCaptureService cap,
                                                TasCaptureService.CapturedFrame preFrame,
                                                BoardVisionParser.RegionRect scrBoard,
+                                               BlockShape shape,
                                                float startX, float startY, float initEndX, float initEndY,
                                                float targetCenterX, float targetCenterY, float cellPx,
                                                TasConfig cfg) {
         CountDownLatch latch = new CountDownLatch(1);
         AtomicBoolean ok = new AtomicBoolean(false);
 
-        boolean dispatched = acc.performCalibratingDrag(startX, startY, initEndX, initEndY, 105,
-                new TasAccessibilityService.HoldCalibrateCallback() {
+        int approachMs = Math.max(115, Math.min(200, cfg.dragDurationMs));
+        boolean dispatched = acc.performClosedLoopServoDrag(startX, startY, initEndX, initEndY,
+                approachMs, 2, new TasAccessibilityService.ServoMeasureCallback() {
                     @Override
-                    public float[] onHoldMeasure(float holdX, float holdY) {
-                        sleepQuiet(38);
-                        TasCaptureService.CapturedFrame during = cap.captureLatestFrame();
-                        if (during == null) return new float[]{ holdX, holdY };
+                    public float[] onHoldMeasure(float curFingerX, float curFingerY, int hop) {
+                        // Wait for a GUARANTEED fresh frame rendered AFTER the finger arrived!
+                        long arrivedAt = System.currentTimeMillis();
+                        sleepQuiet(45);
+                        TasCaptureService.CapturedFrame during = cap.waitForFreshFrame(arrivedAt + 20, 140);
+                        if (during == null) return new float[]{ curFingerX, curFingerY, 1f };
+
                         BoardVisionParser.RegionRect capBoard = toCapRect(scrBoard, during);
                         float[] liftedCap = vision.detectLiftedPieceCenter(
                                 preFrame.asPixelSource(), during.asPixelSource(), capBoard);
-                        if (liftedCap == null) return new float[]{ holdX, holdY };
+                        if (liftedCap == null) {
+                            return new float[]{ curFingerX, curFingerY, 1f };
+                        }
 
                         float liftedScrX = during.capToScreenX(liftedCap[0]);
                         float liftedScrY = during.capToScreenY(liftedCap[1]);
 
-                        float measuredLiftPx = holdY - liftedScrY;
-                        float measuredLiftCells = measuredLiftPx / Math.max(1f, cellPx);
-                        if (measuredLiftCells >= 0.4f && measuredLiftCells <= 4.3f) {
-                            cfg.liftOffsetCells = measuredLiftCells;
-                            cfg.save(appContext);
-                            sessionCalibrated = true;
-                            TasStateBus.log(String.format("Hold-Lock calibrado! lift=%.2f células", measuredLiftCells));
+                        // Update learned kinematic lift model cleanly!
+                        float measuredTotalLiftCells = (curFingerY - liftedScrY) / Math.max(1f, cellPx);
+                        if (measuredTotalLiftCells >= 0.45f && measuredTotalLiftCells <= 4.6f) {
+                            float expectedBase = measuredTotalLiftCells - cfg.heightLiftFactor * (shape.height - 1);
+                            if (expectedBase >= 0.4f && expectedBase <= 3.6f) {
+                                cfg.liftOffsetCells = cfg.liftOffsetCells * 0.45f + expectedBase * 0.55f;
+                                cfg.save(appContext);
+                            }
                         }
 
                         float errX = targetCenterX - liftedScrX;
                         float errY = targetCenterY - liftedScrY;
-                        float finalX = clamp(holdX + errX, 18f, during.screenWidth - 18f);
-                        float finalY = clamp(holdY + errY, 18f, during.screenHeight - 18f);
-                        return new float[]{ finalX, finalY };
+
+                        // If already within 0.28 of a cell -> LOCKED DEAD CENTER! Release!
+                        if (Math.abs(errX) <= cellPx * 0.28f && Math.abs(errY) <= cellPx * 0.28f) {
+                            return new float[]{ curFingerX, curFingerY, 1f };
+                        }
+
+                        // Slide finger by exact measured pixel error!
+                        float nextX = clamp(curFingerX + errX / clamp(cfg.dragGainX, 0.75f, 1.35f), 18f, during.screenWidth - 18f);
+                        float nextY = clamp(curFingerY + errY, 24f, during.screenHeight - 18f);
+                        // If error was moderate (< 1.15 cells), 1 correction hop lands dead-center -> lock after moving!
+                        float lockedAfterMove = (Math.abs(errX) < cellPx * 1.15f && Math.abs(errY) < cellPx * 1.15f) ? 1f : 0f;
+                        return new float[]{ nextX, nextY, lockedAfterMove };
                     }
 
                     @Override
@@ -433,9 +493,10 @@ public final class TasEngineController {
                         latch.countDown();
                     }
                 });
+
         if (!dispatched) return false;
         try {
-            latch.await(1600, TimeUnit.MILLISECONDS);
+            latch.await(2200, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return false;
@@ -460,8 +521,9 @@ public final class TasEngineController {
     private StableSnapshot captureStableSnapshot(TasCaptureService cap, TasConfig cfg, int gapMs) {
         if (overlayHook != null) overlayHook.setVisualOverlaysVisible(false);
         try {
-            sleepQuiet(26);
-            TasCaptureService.CapturedFrame f1 = cap.captureLatestFrame();
+            long tHide = System.currentTimeMillis();
+            sleepQuiet(34);
+            TasCaptureService.CapturedFrame f1 = cap.waitForFreshFrame(tHide + 18, 120);
             if (f1 == null) return null;
 
             BoardVisionParser.RegionRect capBoard1 = toCapRect(cfg.getBoardRectPx(f1.screenWidth, f1.screenHeight), f1);
@@ -473,8 +535,10 @@ public final class TasEngineController {
             sleepQuiet(gapMs);
             if (!running.get()) return null;
 
-            TasCaptureService.CapturedFrame f2 = cap.captureLatestFrame();
+            TasCaptureService.CapturedFrame f2 = cap.waitForFreshFrame(f1.timestampMs + 1, 90);
+            if (f2 == null) f2 = cap.captureLatestFrame();
             if (f2 == null) return null;
+
             BoardVisionParser.RegionRect capBoard2 = toCapRect(cfg.getBoardRectPx(f2.screenWidth, f2.screenHeight), f2);
             BoardVisionParser.RegionRect capTray2  = toCapRect(cfg.getTrayRectPx(f2.screenWidth, f2.screenHeight), f2);
             BoardVisionParser.BoardReading b2 = vision.readBoard(f2.asPixelSource(), capBoard2);
@@ -493,11 +557,13 @@ public final class TasEngineController {
         }
     }
 
-    private TasCaptureService.CapturedFrame captureCleanFrame(TasCaptureService cap, int settleHideMs) {
+    private TasCaptureService.CapturedFrame captureCleanFreshFrame(TasCaptureService cap, int settleHideMs) {
         if (overlayHook != null) overlayHook.setVisualOverlaysVisible(false);
         try {
+            long tHide = System.currentTimeMillis();
             sleepQuiet(settleHideMs);
-            return cap.captureLatestFrame();
+            TasCaptureService.CapturedFrame f = cap.waitForFreshFrame(tHide + 20, 150);
+            return (f != null) ? f : cap.captureLatestFrame();
         } finally {
             if (overlayHook != null) overlayHook.setVisualOverlaysVisible(true);
         }

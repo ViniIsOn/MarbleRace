@@ -290,10 +290,10 @@ public final class MainActivity extends Activity implements TasStateBus.Listener
         col.addView(permCard);
 
         // Speed Profile Card
-        LinearLayout speedCard = makeCard("2. Velocidade & Precisão TAS");
+        LinearLayout speedCard = makeCard("2. Velocidade & Mira a Laser (Precisão)");
         LinearLayout speedRow = new LinearLayout(this);
         speedRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] spLabels = { "⚡ LUDICROUS", "🚀 TURBO", "🎯 PRECISÃO" };
+        String[] spLabels = { "⚡ LUDICROUS", "🚀 TURBO", "🎯 MIRA LASER" };
         for (int i = 0; i < 3; i++) {
             final int p = i;
             TextView chip = makeChip(spLabels[i]);
@@ -311,10 +311,17 @@ public final class MainActivity extends Activity implements TasStateBus.Listener
         }
         speedCard.addView(speedRow);
 
+        TextView laserHint = new TextView(this);
+        laserHint.setText("🎯 MIRA LASER (recomendado): segura cada peça sobre o tabuleiro, mede a posição real pela câmera e solta exatamente no quadrado certo!");
+        laserHint.setTextColor(0xFF8BE9FD);
+        laserHint.setTextSize(11f);
+        laserHint.setPadding(0, px(6), 0, px(2));
+        speedCard.addView(laserHint);
+
         txtDragVal = addSliderLabel(speedCard);
         seekDrag = addSeekBar(speedCard, 190, progress -> {
             TasConfig cfg = TasConfig.load(this);
-            cfg.dragDurationMs = 45 + progress;
+            cfg.dragDurationMs = 72 + progress;
             cfg.save(this);
             updateSliderTexts(cfg);
         });
@@ -322,13 +329,13 @@ public final class MainActivity extends Activity implements TasStateBus.Listener
         txtSettleVal = addSliderLabel(speedCard);
         seekSettle = addSeekBar(speedCard, 210, progress -> {
             TasConfig cfg = TasConfig.load(this);
-            cfg.settleDelayMs = 25 + progress;
+            cfg.settleDelayMs = 40 + progress;
             cfg.save(this);
             updateSliderTexts(cfg);
         });
 
         txtLiftVal = addSliderLabel(speedCard);
-        seekLift = addSeekBar(speedCard, 340, progress -> {
+        seekLift = addSeekBar(speedCard, 300, progress -> {
             TasConfig cfg = TasConfig.load(this);
             cfg.liftOffsetCells = 0.60f + progress * 0.01f;
             cfg.save(this);
@@ -692,9 +699,9 @@ public final class MainActivity extends Activity implements TasStateBus.Listener
         for (int i = 0; i < 3; i++) styleChip(aiChips[i], cfg.aiMode == i, 0xFF00E5FF);
         for (int i = 0; i < 2; i++) styleChip(execChips[i], cfg.execMode == i, 0xFFFF2E93);
 
-        seekDrag.setProgress(Math.max(0, Math.min(190, cfg.dragDurationMs - 45)));
-        seekSettle.setProgress(Math.max(0, Math.min(210, cfg.settleDelayMs - 25)));
-        seekLift.setProgress(Math.max(0, Math.min(340, Math.round((cfg.liftOffsetCells - 0.60f) * 100f))));
+        seekDrag.setProgress(Math.max(0, Math.min(190, cfg.dragDurationMs - 72)));
+        seekSettle.setProgress(Math.max(0, Math.min(210, cfg.settleDelayMs - 40)));
+        seekLift.setProgress(Math.max(0, Math.min(300, Math.round((cfg.liftOffsetCells - 0.60f) * 100f))));
         updateSliderTexts(cfg);
 
         swHoldLock.setChecked(cfg.holdLockFirstMove);
@@ -711,8 +718,8 @@ public final class MainActivity extends Activity implements TasStateBus.Listener
                 cfg.boardLeftFrac, cfg.boardTopFrac, cfg.boardWidthFrac)).append('\n');
         sb.append("Bandeja 3 Peças : ").append(String.format(Locale.US, "T=%.3f..%.3f (scale %.2f)",
                 cfg.trayTopFrac, cfg.trayBottomFrac, cfg.trayScale)).append('\n');
-        sb.append("Offset Dedo     : ").append(String.format(Locale.US, "lift=%.2fc  dx=%.2fc",
-                cfg.liftOffsetCells, cfg.dragOffsetXCells)).append('\n');
+        sb.append("Cinemática Dedo : ").append(String.format(Locale.US, "lift=%.2fc  hFac=%.2f  dx=%.2fc",
+                cfg.liftOffsetCells, cfg.heightLiftFactor, cfg.dragOffsetXCells)).append('\n');
         sb.append("Jogadas / Linhas: ").append(TasStateBus.totalMovesExecuted)
                 .append(" / ").append(TasStateBus.totalLinesCleared).append('\n');
         sb.append("Combo Est. (Máx): ").append(TasStateBus.estimatedCombo)

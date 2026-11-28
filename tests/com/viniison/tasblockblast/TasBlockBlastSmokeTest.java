@@ -20,6 +20,7 @@ public final class TasBlockBlastSmokeTest {
         testPartialAndMultiCountTrays();
         testFullGameBenchmark();
         testVisionAll41ShapesAndAutoDetect();
+        testVisionRealDeviceHardCases();
         System.out.println("ALL TAS BLOCK BLAST TESTS PASSED!");
     }
 
@@ -250,6 +251,74 @@ public final class TasBlockBlastSmokeTest {
                 "Lifted piece center inaccurate");
 
         System.out.println("[OK] Computer Vision: Auto-Detect, 64/64 board, 41/41 tray shapes, and Hold-Lock tracker 100% verified!");
+    }
+
+    private static void testVisionRealDeviceHardCases() {
+        final int W = 540, H = 1200;
+        final int bLeft = 24, bTop = 290, bSize = 492;
+        final int tLeft = 18, tTop = 845, tRight = 522, tBottom = 1075;
+        final float cell = bSize / 8f;
+        final BoardVisionParser.RegionRect trueBoard = new BoardVisionParser.RegionRect(bLeft, bTop, bLeft + bSize, bTop + bSize);
+        final BoardVisionParser.RegionRect trueTray  = new BoardVisionParser.RegionRect(tLeft, tTop, tRight, tBottom);
+        final BoardVisionParser parser = new BoardVisionParser();
+        final int[] pixels = new int[W * H];
+        final long boardMask = 0x00183C3C18000000L;
+
+        // 1. Test ALL 41 shapes at real Hungry Studio Block Blast scale (0.41x) with hint at 0.43x!
+        List<BlockShape> all = BlockShape.getAllCanonical();
+        int matchedSmall = 0;
+        for (int i = 0; i < all.size(); i += 3) {
+            BlockShape[] batch = new BlockShape[3];
+            for (int k = 0; k < 3; k++) batch[k] = (i + k < all.size()) ? all.get(i + k) : null;
+            renderSyntheticBlockBlast(pixels, W, H, bLeft, bTop, bSize, tLeft, tTop, tRight, tBottom,
+                    boardMask, batch, cell * 0.41f);
+            BoardVisionParser.TrayReading tr = parser.readTray(
+                    new BoardVisionParser.IntArraySource(pixels, W, H), trueBoard, trueTray, 0.43f);
+            for (int k = 0; k < 3; k++) {
+                if (batch[k] == null) {
+                    assertTrue(tr.shapes[k] == null, "Expected null at 0.41x");
+                } else {
+                    assertTrue(tr.shapes[k] != null && tr.shapes[k].id == batch[k].id,
+                            "0.41x tray mismatch for " + batch[k].name + ": got " + tr.shapes[k]);
+                    matchedSmall++;
+                }
+            }
+        }
+        assertTrue(matchedSmall == 41, "Expected 41/41 at 0.41x scale, got " + matchedSmall);
+
+        // 2. Banner Ad invading bottom 18% of trayRect + pieces above it!
+        BlockShape[] adBatch = { BlockShape.getCanonical(10), BlockShape.getCanonical(29), BlockShape.getCanonical(5) };
+        renderSyntheticBlockBlast(pixels, W, H, bLeft, bTop, bSize, tLeft, tTop, tRight, tBottom,
+                boardMask, adBatch, cell * 0.42f);
+        // Paint bright white & red AdMob banner across bottom 38px of trayRect!
+        fillRect(pixels, W, H, 0, tBottom - 36, W, H, 0xFFF5F5F5);
+        fillRect(pixels, W, H, 30, tBottom - 30, 180, tBottom - 6, 0xFFE53935);
+        fillRect(pixels, W, H, 220, tBottom - 30, 500, tBottom - 6, 0xFF1E88E5);
+
+        BoardVisionParser.TrayReading trAd = parser.readTray(
+                new BoardVisionParser.IntArraySource(pixels, W, H), trueBoard, trueTray, 0.43f);
+        for (int k = 0; k < 3; k++) {
+            assertTrue(trAd.shapes[k] != null && trAd.shapes[k].id == adBatch[k].id,
+                    "Banner-ad invasion broke slot " + k + " (expected " + adBatch[k].name + ", got " + trAd.shapes[k] + ")");
+        }
+
+        // 3. Noisy lifted-piece centroid diff (with stray score particles elsewhere on board!)
+        int[] before = pixels.clone();
+        int[] during = pixels.clone();
+        float liftCx = bLeft + 5.0f * cell;
+        float liftCy = bTop + 2.5f * cell;
+        drawGlossyBlock(during, W, H, Math.round(liftCx - cell), Math.round(liftCy - cell * 0.5f), Math.round(cell), 0xFFFF2E93);
+        drawGlossyBlock(during, W, H, Math.round(liftCx), Math.round(liftCy - cell * 0.5f), Math.round(cell), 0xFFFF2E93);
+        // Add stray sparkle noise in opposite corner of board
+        fillRect(during, W, H, bLeft + 12, bTop + bSize - 24, bLeft + 20, bTop + bSize - 16, 0xFFFFFFFF);
+
+        float[] center = parser.detectLiftedPieceCenter(
+                new BoardVisionParser.IntArraySource(before, W, H),
+                new BoardVisionParser.IntArraySource(during, W, H), trueBoard);
+        assertTrue(center != null && Math.abs(center[0] - liftCx) <= 5f && Math.abs(center[1] - liftCy) <= 5f,
+                "Noisy lifted-piece tracker off: got " + (center == null ? "null" : (center[0] + "," + center[1])));
+
+        System.out.println("[OK] Real-device hard CV tests: 41/41 @ 0.41x scale, Banner-Ad rejection, and Noisy Mira-Laser tracker PASSED!");
     }
 
     private static void renderSyntheticBlockBlast(int[] px, int w, int h,

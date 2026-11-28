@@ -9,7 +9,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -35,7 +34,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Floating TAS Block Blast Control Pill, Live Visual Solver HUD, and Interactive 8x8 Calibration Overlay.
+ * Floating TAS Block Blast Control Pill, Live Visual Solver + Inventory Scanner HUD,
+ * and Zero-Offset Interactive 8x8 + 3-Slot Calibration Overlay.
  */
 public final class TasOverlayService extends Service implements TasStateBus.Listener {
 
@@ -53,14 +53,12 @@ public final class TasOverlayService extends Service implements TasStateBus.List
 
     private TasEngineController engine;
 
-    // Floating windows
     private GuideOverlayView guideView;
     private View pillRoot;
     private WindowManager.LayoutParams pillParams;
     private CalibrationOverlayView calView;
     private View calToolbar;
 
-    // Pill widgets
     private TextView txtStatus;
     private TextView txtStats;
     private TextView btnPlay;
@@ -110,7 +108,7 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         createControlPill();
         TasStateBus.addListener(this);
         TasStateBus.overlayActive = true;
-        TasStateBus.log("Overlay TAS ativado sobre a tela.");
+        TasStateBus.log("Overlay TAS ativado (" + screenW + "×" + screenH + ").");
         TasStateBus.notifyChanged();
     }
 
@@ -174,6 +172,11 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         }
     }
 
+    /**
+     * Fullscreen physical-display-aligned overlay LayoutParams.
+     * CRITICAL Android 11-15 fix: setFitInsetsTypes(0) prevents the system from pushing the
+     * overlay below the status bar (which otherwise causes ~96px vertical misalignment!).
+     */
     private WindowManager.LayoutParams makeFullscreenParams(boolean touchable) {
         int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -192,6 +195,10 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         if (Build.VERSION.SDK_INT >= 28) {
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
         }
+        if (Build.VERSION.SDK_INT >= 30) {
+            lp.setFitInsetsTypes(0);
+            lp.setFitInsetsIgnoringVisibility(true);
+        }
         return lp;
     }
 
@@ -206,7 +213,7 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xE80A1228);
+        bg.setColor(0xEB091126);
         bg.setCornerRadius(18f * d);
         bg.setStroke((int) (1.5f * d), 0xFF00E5FF);
         container.setBackground(bg);
@@ -214,7 +221,6 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         int padV = (int) (7 * d);
         container.setPadding(padH, padV, padH, padV);
 
-        // Top info / drag bar
         LinearLayout topRow = new LinearLayout(this);
         topRow.setOrientation(LinearLayout.HORIZONTAL);
         topRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -234,7 +240,6 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         topRow.addView(txtStats);
         container.addView(topRow);
 
-        // Action buttons row
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -243,13 +248,16 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         rowLp.topMargin = (int) (5 * d);
         btnRow.setLayoutParams(rowLp);
 
-        btnPlay = makePillButton("▶ PLAY", 0xFF00C853, 0xFF04140A);
+        btnPlay = makePillButton("▶ PLAY", 0xFF00E676, 0xFF04140A);
         btnPlay.setOnClickListener(v -> onPlayPauseClicked());
 
         TextView btnCal = makePillButton("🎯 CAL", 0xFF1D2C56, 0xFF00E5FF);
         btnCal.setOnClickListener(v -> toggleCalibration());
 
-        btnSpeed = makePillButton("TURBO", 0xFF2B1B4D, 0xFFFFD600);
+        TextView btnScan = makePillButton("🔍 VER", 0xFF1A334A, 0xFF69F0AE);
+        btnScan.setOnClickListener(v -> runQuickVisionCheck());
+
+        btnSpeed = makePillButton("LASER", 0xFF2B1B4D, 0xFFFFD600);
         btnSpeed.setOnClickListener(v -> cycleSpeed());
 
         btnMode = makePillButton("🤖 AUTO", 0xFF1A2847, 0xFFFF66B2);
@@ -263,6 +271,7 @@ public final class TasOverlayService extends Service implements TasStateBus.List
 
         btnRow.addView(btnPlay);
         btnRow.addView(btnCal);
+        btnRow.addView(btnScan);
         btnRow.addView(btnSpeed);
         btnRow.addView(btnMode);
         btnRow.addView(btnClose);
@@ -276,10 +285,9 @@ public final class TasOverlayService extends Service implements TasStateBus.List
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         pillParams.gravity = Gravity.TOP | Gravity.START;
-        pillParams.x = (int) (14 * d);
-        pillParams.y = (int) (42 * d);
+        pillParams.x = (int) (10 * d);
+        pillParams.y = (int) (36 * d);
 
-        // Make topRow draggable to reposition the HUD anywhere
         topRow.setOnTouchListener(new View.OnTouchListener() {
             int initX, initY;
             float downX, downY;
@@ -311,19 +319,33 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextColor(txtColor);
-        tv.setTextSize(10.5f);
+        tv.setTextSize(10f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding((int) (8 * d), (int) (5 * d), (int) (8 * d), (int) (5 * d));
+        tv.setPadding((int) (7 * d), (int) (5 * d), (int) (7 * d), (int) (5 * d));
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(bgColor);
         gd.setCornerRadius(10f * d);
         tv.setBackground(gd);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = (int) (5 * d);
+        lp.rightMargin = (int) (4 * d);
         tv.setLayoutParams(lp);
         return tv;
+    }
+
+    private void runQuickVisionCheck() {
+        if (!TasCaptureService.isRunning()) {
+            Intent i = new Intent(this, ProjectionConsentActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            return;
+        }
+        showVisionDebugDots = true;
+        engine.runSingleVisionPreview((ok, conf, msg) -> mainHandler.post(() -> {
+            Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+            if (guideView != null) guideView.invalidate();
+        }));
     }
 
     private void onPlayPauseClicked() {
@@ -347,17 +369,19 @@ public final class TasOverlayService extends Service implements TasStateBus.List
             Toast.makeText(this, "Ative a Acessibilidade TAS Block Blast nas Configurações primeiro!", Toast.LENGTH_LONG).show();
             return;
         }
-        showVisionDebugDots = false;
+        showVisionDebugDots = cfg.showVisionHud;
         engine.start();
         refreshPillUi();
     }
 
     private void cycleSpeed() {
         TasConfig cfg = TasConfig.load(this);
-        int next = (cfg.speedPreset + 1) % 3;
+        // Cycle: MIRA LASER (2) -> TURBO (1) -> LUDICROUS (0) -> MIRA LASER (2)
+        int next = (cfg.speedPreset == TasConfig.SPEED_LASER) ? TasConfig.SPEED_TURBO
+                : (cfg.speedPreset == TasConfig.SPEED_TURBO ? TasConfig.SPEED_LUDICROUS : TasConfig.SPEED_LASER);
         cfg.applySpeedPreset(next);
         cfg.save(this);
-        TasStateBus.log("Velocidade alterada: " + cfg.speedLabel() + " (" + cfg.dragDurationMs + "ms)");
+        TasStateBus.log("Modo velocidade: " + cfg.speedLabel() + " (" + cfg.dragDurationMs + "ms)");
         refreshPillUi();
     }
 
@@ -366,16 +390,14 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         cfg.execMode = (cfg.execMode == TasConfig.EXEC_AUTO_TAS)
                 ? TasConfig.EXEC_VISUAL_GUIDE : TasConfig.EXEC_AUTO_TAS;
         cfg.save(this);
-        TasStateBus.log("Modo alterado: " + (cfg.execMode == TasConfig.EXEC_AUTO_TAS ? "AUTO TAS" : "GUIA VISUAL"));
+        if (cfg.execMode == TasConfig.EXEC_VISUAL_GUIDE) showVisionDebugDots = true;
+        TasStateBus.log("Modo execução: " + (cfg.execMode == TasConfig.EXEC_AUTO_TAS ? "AUTO TAS" : "GUIA VISUAL"));
         refreshPillUi();
     }
 
     private void toggleCalibration() {
-        if (showingCalibration) {
-            hideCalibration();
-        } else {
-            showCalibration();
-        }
+        if (showingCalibration) hideCalibration();
+        else showCalibration();
     }
 
     private void showCalibration() {
@@ -388,19 +410,18 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         calView = new CalibrationOverlayView(this);
         wm.addView(calView, makeFullscreenParams(true));
 
-        // Floating calibration toolbar pinned near bottom
         float d = getResources().getDisplayMetrics().density;
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xF0091124);
+        bg.setColor(0xF2081022);
         bg.setCornerRadius(16f * d);
         bg.setStroke((int) (1.5f * d), 0xFF00E5FF);
         bar.setBackground(bg);
         bar.setPadding((int) (10 * d), (int) (8 * d), (int) (10 * d), (int) (8 * d));
 
         TextView hint = new TextView(this);
-        hint.setText("Arraste a grade 8×8 (ciano) e bandeja (magenta) sobre o Block Blast");
+        hint.setText("Alinhe grade 8×8 (ciano) e bandeja (magenta) ACIMA do banner de anúncio");
         hint.setTextColor(0xFFD9E6FF);
         hint.setTextSize(10.5f);
         bar.addView(hint);
@@ -426,6 +447,9 @@ public final class TasOverlayService extends Service implements TasStateBus.List
                     calView.reloadFromConfig();
                     calView.invalidate();
                 }
+                if (ok) {
+                    engine.runSingleVisionPreview(null);
+                }
             }));
         });
 
@@ -438,7 +462,7 @@ public final class TasOverlayService extends Service implements TasStateBus.List
             }));
         });
 
-        TextView btnSave = makePillButton("✓ SALVAR", 0xFF00C853, 0xFF04140A);
+        TextView btnSave = makePillButton("✓ SALVAR", 0xFF00E676, 0xFF04140A);
         btnSave.setOnClickListener(v -> {
             if (calView != null) calView.saveToConfig();
             engine.resetCalibrationLock();
@@ -451,7 +475,6 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         row1.addView(btnSave);
         bar.addView(row1);
 
-        // Lift-offset quick adjuster row
         LinearLayout row2 = new LinearLayout(this);
         row2.setOrientation(LinearLayout.HORIZONTAL);
         row2.setGravity(Gravity.CENTER_VERTICAL);
@@ -461,7 +484,7 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         row2.setLayoutParams(r2Lp);
 
         TextView lblLift = new TextView(this);
-        lblLift.setText("Offset Dedo: ");
+        lblLift.setText("Offset Base: ");
         lblLift.setTextColor(0xFFA8B9DC);
         lblLift.setTextSize(10.5f);
 
@@ -491,10 +514,9 @@ public final class TasOverlayService extends Service implements TasStateBus.List
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT);
         tp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        tp.y = (int) (26 * d);
+        tp.y = (int) (18 * d);
         wm.addView(calToolbar, tp);
 
-        // Keep pill on top
         try {
             wm.removeView(pillRoot);
             wm.addView(pillRoot, pillParams);
@@ -503,7 +525,7 @@ public final class TasOverlayService extends Service implements TasStateBus.List
 
     private void adjustLift(float delta) {
         TasConfig cfg = TasConfig.load(this);
-        cfg.liftOffsetCells = Math.max(0.4f, Math.min(4.2f, cfg.liftOffsetCells + delta));
+        cfg.liftOffsetCells = Math.max(0.4f, Math.min(3.8f, cfg.liftOffsetCells + delta));
         cfg.save(this);
         updateLiftLabel();
     }
@@ -519,7 +541,6 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         if (!showingCalibration) return;
         showingCalibration = false;
         TasStateBus.calibrating = false;
-        showVisionDebugDots = false;
         if (calView != null) {
             try { wm.removeView(calView); } catch (Throwable ignored) {}
             calView = null;
@@ -576,7 +597,7 @@ public final class TasOverlayService extends Service implements TasStateBus.List
     }
 
     // =========================================================================
-    // Transparent Non-Touchable Visual Guide & Live Vision Verification Canvas
+    // Zero-Offset Transparent Visual Guide & Live Inventory Scanner HUD
     // =========================================================================
     private final class GuideOverlayView extends View {
         private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -584,6 +605,7 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         private final Paint arrowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint badgeBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] winLoc = new int[2];
 
         private final int[] stepColors = { 0xFF00E5FF, 0xFFFF2E93, 0xFFFFD600 };
 
@@ -599,91 +621,128 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            // Convert physical screen coordinates to view-local coordinates (eliminates any OEM statusbar inset!)
+            getLocationOnScreen(winLoc);
+            canvas.save();
+            canvas.translate(-winLoc[0], -winLoc[1]);
+
             TasConfig cfg = TasConfig.load(getContext());
             BoardVisionParser.RegionRect board = cfg.getBoardRectPx(screenW, screenH);
+            BoardVisionParser.RegionRect tray = cfg.getTrayRectPx(screenW, screenH);
             float cell = board.width() / 8f;
 
-            // Optional vision-test debug markers (shows exactly which cells & tray pieces were read)
-            if (showVisionDebugDots) {
-                long mask = TasStateBus.lastBoardMask;
-                fillPaint.setStyle(Paint.Style.FILL);
-                for (int r = 0; r < 8; r++) {
-                    for (int c = 0; c < 8; c++) {
-                        boolean occ = ((mask >>> (r * 8 + c)) & 1L) != 0L;
-                        float cx = board.left + (c + 0.5f) * cell;
-                        float cy = board.top + (r + 0.5f) * cell;
-                        fillPaint.setColor(occ ? 0xAA00E676 : 0x44FFFFFF);
-                        canvas.drawCircle(cx, cy, occ ? cell * 0.22f : cell * 0.08f, fillPaint);
+            boolean drawDebug = showVisionDebugDots || cfg.showVisionHud || cfg.execMode == TasConfig.EXEC_VISUAL_GUIDE;
+            if (drawDebug && (TasStateBus.tasRunning || showingCalibration || TasStateBus.lastPlan != null)) {
+                // 1. Draw crisp dots on detected occupied cells during calibration or guide mode
+                if (showingCalibration || showVisionDebugDots) {
+                    long mask = TasStateBus.lastBoardMask;
+                    fillPaint.setStyle(Paint.Style.FILL);
+                    for (int r = 0; r < 8; r++) {
+                        for (int c = 0; c < 8; c++) {
+                            boolean occ = ((mask >>> (r * 8 + c)) & 1L) != 0L;
+                            float cx = board.left + (c + 0.5f) * cell;
+                            float cy = board.top + (r + 0.5f) * cell;
+                            fillPaint.setColor(occ ? 0xBB00E676 : 0x33FFFFFF);
+                            canvas.drawCircle(cx, cy, occ ? cell * 0.16f : cell * 0.06f, fillPaint);
+                        }
                     }
                 }
-                // Show recognized piece labels over tray slots
-                BoardVisionParser.RegionRect tray = cfg.getTrayRectPx(screenW, screenH);
+
+                // 2. Draw miniature LIVE INVENTORY PREVIEW cards above each of the 3 tray slots!
                 float slotW = tray.width() / 3f;
-                textPaint.setTextSize(32f);
                 for (int s = 0; s < 3; s++) {
                     BlockShape sh = TasStateBus.lastTrayShapes[s];
-                    String lbl = (sh == null) ? "VAZIO" : sh.name;
                     float sx = tray.left + (s + 0.5f) * slotW;
-                    float sy = tray.top - 14f;
-                    badgeBg.setColor(0xCC060C1D);
-                    canvas.drawRoundRect(sx - 92f, sy - 34f, sx + 92f, sy + 10f, 12f, 12f, badgeBg);
-                    textPaint.setColor(sh == null ? 0xFF8899BB : 0xFF00E5FF);
-                    canvas.drawText(lbl, sx, sy - 4f, textPaint);
+                    float cardBottom = tray.top - 6f;
+                    float cardTop = cardBottom - 62f;
+                    float halfW = Math.min(96f, slotW * 0.46f);
+
+                    badgeBg.setColor(0xD8060D20);
+                    RectF card = new RectF(sx - halfW, cardTop, sx + halfW, cardBottom);
+                    canvas.drawRoundRect(card, 12f, 12f, badgeBg);
+                    strokePaint.setColor(sh == null ? 0x66506690 : 0xFF00E5FF);
+                    strokePaint.setStrokeWidth(2.5f);
+                    canvas.drawRoundRect(card, 12f, 12f, strokePaint);
+
+                    if (sh == null) {
+                        textPaint.setTextSize(22f);
+                        textPaint.setColor(0xFF7B8FB8);
+                        canvas.drawText("VAZIO", sx, cardTop + 39f, textPaint);
+                    } else {
+                        // Draw mini block icon on left + name on right!
+                        float miniSz = Math.min(10f, 38f / Math.max(sh.width, sh.height));
+                        float iconW = sh.width * miniSz;
+                        float iconH = sh.height * miniSz;
+                        float ox = card.left + 14f + (36f - iconW) * 0.5f;
+                        float oy = cardTop + (62f - iconH) * 0.5f;
+                        fillPaint.setStyle(Paint.Style.FILL);
+                        fillPaint.setColor(sh.colorArgb);
+                        for (int[] rc : sh.cells) {
+                            float bx = ox + rc[1] * miniSz;
+                            float by = oy + rc[0] * miniSz;
+                            canvas.drawRect(bx + 1f, by + 1f, bx + miniSz - 1f, by + miniSz - 1f, fillPaint);
+                        }
+                        textPaint.setTextSize(23f);
+                        textPaint.setColor(0xFF00E5FF);
+                        canvas.drawText(sh.name, card.left + 58f + (card.width() - 62f) * 0.5f,
+                                cardTop + 39f, textPaint);
+                    }
                 }
             }
 
             BitboardSolver.SolvePlan plan = TasStateBus.lastPlan;
-            if (plan == null || plan.moves.isEmpty()) return;
-            if (cfg.execMode == TasConfig.EXEC_AUTO_TAS && !cfg.showArrowsInAuto && !showVisionDebugDots) return;
+            if (plan != null && !plan.moves.isEmpty()
+                    && (cfg.execMode == TasConfig.EXEC_VISUAL_GUIDE || cfg.showArrowsInAuto || showVisionDebugDots)) {
+                List<BitboardSolver.PlannedMove> moves = plan.moves;
+                for (int i = 0; i < moves.size(); i++) {
+                    BitboardSolver.PlannedMove mv = moves.get(i);
+                    int col = stepColors[i % stepColors.length];
 
-            List<BitboardSolver.PlannedMove> moves = plan.moves;
-            for (int i = 0; i < moves.size(); i++) {
-                BitboardSolver.PlannedMove mv = moves.get(i);
-                int col = stepColors[i % stepColors.length];
+                    fillPaint.setStyle(Paint.Style.FILL);
+                    fillPaint.setColor((col & 0x00FFFFFF) | 0x42000000);
+                    strokePaint.setColor(col);
+                    strokePaint.setStrokeWidth(5f);
 
-                fillPaint.setStyle(Paint.Style.FILL);
-                fillPaint.setColor((col & 0x00FFFFFF) | 0x42000000);
-                strokePaint.setColor(col);
-                strokePaint.setStrokeWidth(5f);
+                    for (int[] rc : mv.shape.cells) {
+                        int br = mv.row + rc[0];
+                        int bc = mv.col + rc[1];
+                        float l = board.left + bc * cell + 4f;
+                        float t = board.top + br * cell + 4f;
+                        RectF rf = new RectF(l, t, l + cell - 8f, t + cell - 8f);
+                        canvas.drawRoundRect(rf, 10f, 10f, fillPaint);
+                        canvas.drawRoundRect(rf, 10f, 10f, strokePaint);
+                    }
 
-                for (int[] rc : mv.shape.cells) {
-                    int br = mv.row + rc[0];
-                    int bc = mv.col + rc[1];
-                    float l = board.left + bc * cell + 4f;
-                    float t = board.top + br * cell + 4f;
-                    RectF rf = new RectF(l, t, l + cell - 8f, t + cell - 8f);
-                    canvas.drawRoundRect(rf, 10f, 10f, fillPaint);
-                    canvas.drawRoundRect(rf, 10f, 10f, strokePaint);
+                    float tx = board.left + (mv.col + mv.shape.width * 0.5f) * cell;
+                    float ty = board.top  + (mv.row + mv.shape.height * 0.5f) * cell;
+
+                    float sx = TasStateBus.lastSlotCentersX[mv.slotIndex];
+                    float sy = TasStateBus.lastSlotCentersY[mv.slotIndex];
+                    if (sx > 1f && sy > 1f) {
+                        arrowPaint.setColor((col & 0x00FFFFFF) | 0xBB000000);
+                        arrowPaint.setStrokeWidth(6f);
+                        Path p = new Path();
+                        p.moveTo(sx, sy);
+                        p.quadTo((sx + tx) * 0.5f, Math.min(sy, ty) - 40f, tx, ty);
+                        canvas.drawPath(p, arrowPaint);
+                    }
+
+                    badgeBg.setColor(0xE8060D20);
+                    canvas.drawCircle(tx, ty, 24f, badgeBg);
+                    strokePaint.setStrokeWidth(4f);
+                    canvas.drawCircle(tx, ty, 24f, strokePaint);
+                    textPaint.setColor(col);
+                    textPaint.setTextSize(28f);
+                    canvas.drawText(String.valueOf(i + 1), tx, ty + 10f, textPaint);
                 }
-
-                // Target center badge (#1, #2, #3)
-                float tx = board.left + (mv.col + mv.shape.width * 0.5f) * cell;
-                float ty = board.top  + (mv.row + mv.shape.height * 0.5f) * cell;
-
-                float sx = TasStateBus.lastSlotCentersX[mv.slotIndex];
-                float sy = TasStateBus.lastSlotCentersY[mv.slotIndex];
-                if (sx > 1f && sy > 1f) {
-                    arrowPaint.setColor((col & 0x00FFFFFF) | 0xBB000000);
-                    arrowPaint.setStrokeWidth(6f);
-                    Path p = new Path();
-                    p.moveTo(sx, sy);
-                    p.quadTo((sx + tx) * 0.5f, Math.min(sy, ty) - 40f, tx, ty);
-                    canvas.drawPath(p, arrowPaint);
-                }
-
-                badgeBg.setColor(0xE8060D20);
-                canvas.drawCircle(tx, ty, 26f, badgeBg);
-                strokePaint.setStrokeWidth(4f);
-                canvas.drawCircle(tx, ty, 26f, strokePaint);
-                textPaint.setColor(col);
-                textPaint.setTextSize(30f);
-                canvas.drawText(String.valueOf(i + 1), tx, ty + 11f, textPaint);
             }
+
+            canvas.restore();
         }
     }
 
     // =========================================================================
-    // Interactive Draggable/Resizable 8x8 Board + 3-Slot Tray Calibration View
+    // Zero-Offset Interactive 8x8 Board + 3-Slot Tray Calibration View
     // =========================================================================
     private final class CalibrationOverlayView extends View {
         private final Paint dimPaint = new Paint();
@@ -692,22 +751,26 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         private final Paint trayStroke = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint handlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] winLoc = new int[2];
 
+        // Stored strictly in PHYSICAL SCREEN COORDINATES (0..screenW, 0..screenH)!
         private final RectF boardRect = new RectF();
         private final RectF trayRect = new RectF();
 
         private static final int DRAG_NONE = 0;
         private static final int DRAG_BOARD_MOVE = 1;
-        private static final int DRAG_BOARD_RESIZE = 2;
-        private static final int DRAG_TRAY_MOVE = 3;
-        private static final int DRAG_TRAY_RESIZE = 4;
+        private static final int DRAG_BOARD_RESIZE_BR = 2;
+        private static final int DRAG_BOARD_RESIZE_TL = 3;
+        private static final int DRAG_TRAY_MOVE = 4;
+        private static final int DRAG_TRAY_RESIZE_BR = 5;
+        private static final int DRAG_TRAY_RESIZE_TL = 6;
 
         private int dragMode = DRAG_NONE;
-        private float lastX, lastY;
+        private float lastRawX, lastRawY;
 
         CalibrationOverlayView(Context ctx) {
             super(ctx);
-            dimPaint.setColor(0x55000000);
+            dimPaint.setColor(0x48000000);
 
             boardStroke.setStyle(Paint.Style.STROKE);
             boardStroke.setColor(0xFF00E5FF);
@@ -726,7 +789,7 @@ public final class TasOverlayService extends Service implements TasStateBus.List
             handlePaint.setColor(0xFFFFD600);
 
             labelPaint.setColor(0xFFFFFFFF);
-            labelPaint.setTextSize(30f);
+            labelPaint.setTextSize(28f);
             labelPaint.setTypeface(Typeface.DEFAULT_BOLD);
 
             reloadFromConfig();
@@ -752,7 +815,11 @@ public final class TasOverlayService extends Service implements TasStateBus.List
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
+            getLocationOnScreen(winLoc);
+            canvas.save();
+            canvas.translate(-winLoc[0], -winLoc[1]);
+
+            canvas.drawRect(0, 0, screenW, screenH, dimPaint);
 
             // 8x8 board square
             canvas.drawRect(boardRect, boardStroke);
@@ -764,8 +831,9 @@ public final class TasOverlayService extends Service implements TasStateBus.List
                 canvas.drawLine(boardRect.left, y, boardRect.right, y, gridPaint);
             }
             labelPaint.setColor(0xFF00E5FF);
-            canvas.drawText("GRADE 8×8 (arraste / canto amarelo = tamanho)", boardRect.left + 8f, boardRect.top - 12f, labelPaint);
-            canvas.drawCircle(boardRect.right, boardRect.bottom, 26f, handlePaint);
+            canvas.drawText("GRADE 8×8 (bolinhas amarelas = cantos)", boardRect.left + 8f, boardRect.top - 12f, labelPaint);
+            canvas.drawCircle(boardRect.left, boardRect.top, 22f, handlePaint);
+            canvas.drawCircle(boardRect.right, boardRect.bottom, 24f, handlePaint);
 
             // 3-slot tray box
             canvas.drawRect(trayRect, trayStroke);
@@ -773,23 +841,31 @@ public final class TasOverlayService extends Service implements TasStateBus.List
             canvas.drawLine(trayRect.left + slotW, trayRect.top, trayRect.left + slotW, trayRect.bottom, trayStroke);
             canvas.drawLine(trayRect.left + slotW * 2f, trayRect.top, trayRect.left + slotW * 2f, trayRect.bottom, trayStroke);
             labelPaint.setColor(0xFFFF2E93);
-            canvas.drawText("BANDEJA 3 PEÇAS", trayRect.left + 8f, trayRect.top - 10f, labelPaint);
-            canvas.drawCircle(trayRect.right, trayRect.bottom, 24f, handlePaint);
+            canvas.drawText("BANDEJA 3 PEÇAS (evite cobrir anúncios)", trayRect.left + 8f, trayRect.top - 10f, labelPaint);
+            canvas.drawCircle(trayRect.left, trayRect.top, 20f, handlePaint);
+            canvas.drawCircle(trayRect.right, trayRect.bottom, 22f, handlePaint);
+
+            canvas.restore();
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            float x = e.getX();
-            float y = e.getY();
+            // Use RAW physical screen coordinates so touch matches MediaProjection 1:1!
+            float x = e.getRawX();
+            float y = e.getRawY();
             int act = e.getAction();
 
             if (act == MotionEvent.ACTION_DOWN) {
-                lastX = x;
-                lastY = y;
-                if (dist(x, y, boardRect.right, boardRect.bottom) < 62f) {
-                    dragMode = DRAG_BOARD_RESIZE;
-                } else if (dist(x, y, trayRect.right, trayRect.bottom) < 62f) {
-                    dragMode = DRAG_TRAY_RESIZE;
+                lastRawX = x;
+                lastRawY = y;
+                if (dist(x, y, boardRect.right, boardRect.bottom) < 65f) {
+                    dragMode = DRAG_BOARD_RESIZE_BR;
+                } else if (dist(x, y, boardRect.left, boardRect.top) < 65f) {
+                    dragMode = DRAG_BOARD_RESIZE_TL;
+                } else if (dist(x, y, trayRect.right, trayRect.bottom) < 65f) {
+                    dragMode = DRAG_TRAY_RESIZE_BR;
+                } else if (dist(x, y, trayRect.left, trayRect.top) < 65f) {
+                    dragMode = DRAG_TRAY_RESIZE_TL;
                 } else if (boardRect.contains(x, y)) {
                     dragMode = DRAG_BOARD_MOVE;
                 } else if (trayRect.contains(x, y)) {
@@ -799,30 +875,38 @@ public final class TasOverlayService extends Service implements TasStateBus.List
                 }
                 return dragMode != DRAG_NONE;
             } else if (act == MotionEvent.ACTION_MOVE) {
-                float dx = x - lastX;
-                float dy = y - lastY;
-                lastX = x;
-                lastY = y;
+                float dx = x - lastRawX;
+                float dy = y - lastRawY;
+                lastRawX = x;
+                lastRawY = y;
                 if (dragMode == DRAG_BOARD_MOVE) {
                     float w = boardRect.width();
                     float nl = clamp(boardRect.left + dx, 0f, screenW - w);
-                    float nt = clamp(boardRect.top + dy, 40f, screenH - w - 120f);
+                    float nt = clamp(boardRect.top + dy, 30f, screenH - w - 100f);
                     boardRect.set(nl, nt, nl + w, nt + w);
-                } else if (dragMode == DRAG_BOARD_RESIZE) {
+                } else if (dragMode == DRAG_BOARD_RESIZE_BR) {
                     float delta = (Math.abs(dx) > Math.abs(dy)) ? dx : dy;
                     float nSize = clamp(boardRect.width() + delta, screenW * 0.50f, screenW - boardRect.left);
-                    if (boardRect.top + nSize > screenH - 120f) nSize = screenH - 120f - boardRect.top;
+                    if (boardRect.top + nSize > screenH - 100f) nSize = screenH - 100f - boardRect.top;
                     boardRect.right = boardRect.left + nSize;
                     boardRect.bottom = boardRect.top + nSize;
+                } else if (dragMode == DRAG_BOARD_RESIZE_TL) {
+                    float delta = (Math.abs(dx) > Math.abs(dy)) ? -dx : -dy;
+                    float nSize = clamp(boardRect.width() + delta, screenW * 0.50f, Math.min(boardRect.right, boardRect.bottom - 30f));
+                    boardRect.left = boardRect.right - nSize;
+                    boardRect.top = boardRect.bottom - nSize;
                 } else if (dragMode == DRAG_TRAY_MOVE) {
                     float w = trayRect.width();
                     float h = trayRect.height();
                     float nl = clamp(trayRect.left + dx, 0f, screenW - w);
-                    float nt = clamp(trayRect.top + dy, boardRect.bottom, screenH - h);
+                    float nt = clamp(trayRect.top + dy, boardRect.bottom - 20f, screenH - h);
                     trayRect.set(nl, nt, nl + w, nt + h);
-                } else if (dragMode == DRAG_TRAY_RESIZE) {
+                } else if (dragMode == DRAG_TRAY_RESIZE_BR) {
                     trayRect.right = clamp(trayRect.right + dx, trayRect.left + screenW * 0.55f, screenW);
-                    trayRect.bottom = clamp(trayRect.bottom + dy, trayRect.top + 120f, screenH);
+                    trayRect.bottom = clamp(trayRect.bottom + dy, trayRect.top + 100f, screenH);
+                } else if (dragMode == DRAG_TRAY_RESIZE_TL) {
+                    trayRect.left = clamp(trayRect.left + dx, 0f, trayRect.right - screenW * 0.55f);
+                    trayRect.top = clamp(trayRect.top + dy, boardRect.bottom - 20f, trayRect.bottom - 100f);
                 }
                 invalidate();
                 return true;

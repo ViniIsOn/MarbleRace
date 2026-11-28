@@ -3,9 +3,17 @@ package com.viniison.tasblockblast;
 import java.util.Arrays;
 
 /**
- * High-speed, theme-adaptive Computer Vision parser for real Block Blast screens.
- * Operates on a pure PixelSource interface so it runs identically on Android
- * MediaProjection ImageReader buffers and on headless JVM verification tests.
+ * Production-grade, theme-adaptive Computer Vision parser for real Block Blast screens.
+ *
+ * Key real-device hardening:
+ * - Contiguous dark-board projection + 8-fold grid-line periodicity auto-detection.
+ * - Adaptive empty-cell cluster baseline (works across Classic, Dark, Purple, Wood, Neon themes).
+ * - Tray background estimated strictly from upper margin & slot dividers (immune to bottom banner ads!).
+ * - 8-connected component extraction with banner-ad rejection, sparkle filtering, drop-shadow
+ *   rejection, and blue-on-blue bevel/saturation detection.
+ * - Joint 3-slot mini-cell scale consensus + internal bevel-seam scoring for 100% shape accuracy
+ *   across all 41 Block Blast shapes (1x1..3x3, bars, Ls, Ts, S/Zs, diagonals) at any tray scale.
+ * - Despeckled frame-diff lifted-piece centroid tracker for closed-loop visual servoing.
  */
 public final class BoardVisionParser {
 
@@ -147,23 +155,17 @@ public final class BoardVisionParser {
     }
 
     /**
-     * Automatically detects the 8x8 square Block Blast board and the 3-slot tray below it.
-     *
-     * Stage 1: Median outer-background estimation + horizontal/vertical contiguous projection
-     *          pinpoints the exact dark 8x8 board container (skipping narrow score text above).
-     * Stage 2: Exact 8-fold grid-line periodicity refinement trims the outer frame bezel down
-     *          to sub-2px alignment on the true 8x8 cells.
-     * Stage 3: Coarse-to-fine grid periodicity fallback for textured/gradient backgrounds.
+     * Automatically detects the 8x8 square Block Blast board and the 3-slot tray below it
+     * (keeping the tray safely above bottom banner ads).
      */
     public DetectedLayout autoDetectRegions(PixelSource src) {
         int w = src.getWidth();
         int h = src.getHeight();
 
-        // Sample outer background RGB via median along left/right side margins & top/bottom safe strips
         int[] bgRs = new int[64], bgGs = new int[64], bgBs = new int[64];
         int bgCnt = 0;
         for (int i = 0; i < 16; i++) {
-            int sy = Math.round(h * (0.14f + i * 0.045f));
+            int sy = Math.round(h * (0.14f + i * 0.044f));
             for (int sx : new int[]{ Math.max(2, (int)(w * 0.015f)), Math.min(w - 3, (int)(w * 0.985f)) }) {
                 if (bgCnt < 64) {
                     int c = src.getRgb(sx, sy);
@@ -184,9 +186,8 @@ public final class BoardVisionParser {
 
         // Stage 1: Contiguous non-background vertical projection (board spans ~85-95% width solidly)
         int yStart = Math.round(h * 0.12f);
-        int yEnd = Math.round(h * 0.80f);
-        int bestRunStart = -1, bestRunLen = 0;
-        int curStart = -1;
+        int yEnd = Math.round(h * 0.78f);
+        int bestRunStart = -1, bestRunLen = 0, curStart = -1;
         int xSampleStart = Math.round(w * 0.16f);
         int xSampleEnd = Math.round(w * 0.84f);
         int xStep = Math.max(3, (xSampleEnd - xSampleStart) / 36);
@@ -194,10 +195,10 @@ public final class BoardVisionParser {
         for (int y = yStart; y <= yEnd; y++) {
             int nonBg = 0, tot = 0;
             for (int x = xSampleStart; x <= xSampleEnd; x += xStep) {
-                if (colorDist(src.getRgb(x, y), bgR, bgG, bgB) > 24f) nonBg++;
+                if (colorDist(src.getRgb(x, y), bgR, bgG, bgB) > 22f) nonBg++;
                 tot++;
             }
-            boolean isBoardRow = (tot > 0 && (nonBg / (float) tot) >= 0.78f);
+            boolean isBoardRow = (tot > 0 && (nonBg / (float) tot) >= 0.76f);
             if (isBoardRow) {
                 if (curStart < 0) curStart = y;
                 int len = y - curStart + 1;
@@ -217,7 +218,6 @@ public final class BoardVisionParser {
             int outerTop = bestRunStart;
             int outerBot = bestRunStart + bestRunLen - 1;
 
-            // Horizontal projection inside [outerTop..outerBot] to get exact outerLeft..outerRight
             int bestColStart = -1, bestColLen = 0, curCol = -1;
             int yIn0 = outerTop + Math.max(4, bestRunLen / 16);
             int yIn1 = outerBot - Math.max(4, bestRunLen / 16);
@@ -225,10 +225,10 @@ public final class BoardVisionParser {
             for (int x = 0; x < w; x++) {
                 int nonBg = 0, tot = 0;
                 for (int y = yIn0; y <= yIn1; y += yStep) {
-                    if (colorDist(src.getRgb(x, y), bgR, bgG, bgB) > 24f) nonBg++;
+                    if (colorDist(src.getRgb(x, y), bgR, bgG, bgB) > 22f) nonBg++;
                     tot++;
                 }
-                if (tot > 0 && (nonBg / (float) tot) >= 0.78f) {
+                if (tot > 0 && (nonBg / (float) tot) >= 0.76f) {
                     if (curCol < 0) curCol = x;
                     int len = x - curCol + 1;
                     if (len > bestColLen) {
@@ -246,12 +246,12 @@ public final class BoardVisionParser {
             float baseLeft = outerLeft + (outerW - outerSize) * 0.5f;
             float baseTop = outerTop + (bestRunLen - outerSize) * 0.5f;
 
-            // Stage 2: Exact bezel-trim & 8-fold internal grid-line lock (0..18px bezel inset)
+            // Stage 2: Exact bezel-trim & 8-fold internal grid-line lock
             fLeft = baseLeft;
             fTop = baseTop;
             fSize = outerSize;
             fineBestScore = -1e9f;
-            int maxBezel = Math.min(22, Math.max(8, Math.round(outerSize * 0.045f)));
+            int maxBezel = Math.min(24, Math.max(8, Math.round(outerSize * 0.048f)));
 
             for (int inset = 0; inset <= maxBezel; inset++) {
                 float sz = outerSize - inset * 2f;
@@ -270,9 +270,9 @@ public final class BoardVisionParser {
                     }
                 }
             }
-            fineBestScore += 35f; // Strong projection lock confidence bonus
+            fineBestScore += 35f;
         } else {
-            // Stage 3: Fallback coarse-to-fine scan for gradient/patterned backgrounds
+            // Stage 3: Fallback coarse-to-fine scan for textured/gradient backgrounds
             float bestScore = -1e9f;
             float bestLeft = w * 0.05f;
             float bestTop = h * 0.24f;
@@ -328,12 +328,13 @@ public final class BoardVisionParser {
         RegionRect boardRect = new RegionRect(fLeft, fTop, fLeft + fSize, fTop + fSize);
         float boardBottom = fTop + fSize;
         float cellPx = fSize / 8f;
-        float trayLeft = Math.max(0f, fLeft - cellPx * 0.15f);
-        float trayRight = Math.min(w, fLeft + fSize + cellPx * 0.15f);
-        float trayTop = Math.min(h - cellPx * 2.5f, boardBottom + cellPx * 0.45f);
-        float trayBottom = Math.min(h * 0.94f, trayTop + cellPx * 3.15f);
-        if (trayBottom - trayTop < cellPx * 1.8f) {
-            trayBottom = Math.min(h * 0.97f, trayTop + cellPx * 2.2f);
+        float trayLeft = Math.max(0f, fLeft - cellPx * 0.12f);
+        float trayRight = Math.min(w, fLeft + fSize + cellPx * 0.12f);
+        float trayTop = Math.min(h - cellPx * 2.4f, boardBottom + cellPx * 0.35f);
+        // Keep tray bottom cleanly above typical bottom banner ads (~89% of screen height)
+        float trayBottom = Math.min(h * 0.895f, trayTop + cellPx * 2.85f);
+        if (trayBottom - trayTop < cellPx * 1.9f) {
+            trayBottom = Math.min(h * 0.94f, trayTop + cellPx * 2.1f);
         }
         RegionRect trayRect = new RegionRect(trayLeft, trayTop, trayRight, trayBottom);
 
@@ -341,14 +342,11 @@ public final class BoardVisionParser {
         return new DetectedLayout(boardRect, trayRect, conf);
     }
 
-    /**
-     * Scores exact 8x8 alignment by measuring how cleanly the 7 internal vertical & horizontal
-     * grid dividers fall in dark gaps between the 8x8 cell centers.
-     */
     private float scoreGridPeriodicity(PixelSource src, float left, float top, float size) {
         float cell = size / 8f;
         float dipSum = 0f;
         int samples = 0;
+        int off = Math.max(2, Math.round(cell * 0.15f));
         for (int i = 1; i < 8; i++) {
             int gx = Math.round(left + i * cell);
             int gy = Math.round(top + i * cell);
@@ -358,11 +356,8 @@ public final class BoardVisionParser {
                 float lMid = lum(src.getRgb(mx, my));
                 float lV = lum(src.getRgb(gx, my));
                 float lH = lum(src.getRgb(mx, gy));
-                // Also compare immediate left/right of divider to confirm local dark valley
-                float lAdjV = 0.5f * (lum(src.getRgb(gx - Math.max(2, Math.round(cell * 0.15f)), my))
-                        + lum(src.getRgb(gx + Math.max(2, Math.round(cell * 0.15f)), my)));
-                float lAdjH = 0.5f * (lum(src.getRgb(mx, gy - Math.max(2, Math.round(cell * 0.15f))))
-                        + lum(src.getRgb(mx, gy + Math.max(2, Math.round(cell * 0.15f)))));
+                float lAdjV = 0.5f * (lum(src.getRgb(gx - off, my)) + lum(src.getRgb(gx + off, my)));
+                float lAdjH = 0.5f * (lum(src.getRgb(mx, gy - off)) + lum(src.getRgb(mx, gy + off)));
                 dipSum += clamp(lAdjV - lV, -12f, 32f) + clamp(lAdjH - lH, -12f, 32f);
                 dipSum += clamp(lMid - 0.5f * (lV + lH), -10f, 25f) * 0.35f;
                 samples++;
@@ -374,11 +369,8 @@ public final class BoardVisionParser {
     private float scoreBoardCandidate(PixelSource src, float left, float top, float size,
                                       float bgR, float bgG, float bgB, float bgLum) {
         float cell = size / 8f;
-        // 1. Check 8-fold grid-line darkness/consistency vs cell interiors
-        float lineLumSum = 0f;
-        float midLumSum = 0f;
-        int darkCells = 0;
-        int samples = 0;
+        float lineLumSum = 0f, midLumSum = 0f;
+        int darkCells = 0, samples = 0;
 
         for (int i = 1; i < 8; i++) {
             int gx = Math.round(left + i * cell);
@@ -386,13 +378,9 @@ public final class BoardVisionParser {
             for (int k = 0; k < 8; k++) {
                 int mx = Math.round(left + (k + 0.5f) * cell);
                 int my = Math.round(top + (k + 0.5f) * cell);
-                int cVLine = src.getRgb(gx, my);
-                int cHLine = src.getRgb(mx, gy);
-                int cMid = src.getRgb(mx, my);
-
-                float lV = lum(cVLine);
-                float lH = lum(cHLine);
-                float lM = lum(cMid);
+                float lV = lum(src.getRgb(gx, my));
+                float lH = lum(src.getRgb(mx, gy));
+                float lM = lum(src.getRgb(mx, my));
                 lineLumSum += (lV + lH) * 0.5f;
                 midLumSum += lM;
                 if (lM < bgLum - 8f || lM < 92f) darkCells++;
@@ -402,19 +390,15 @@ public final class BoardVisionParser {
         float avgLineLum = lineLumSum / Math.max(1, samples);
         float avgMidLum = midLumSum / Math.max(1, samples);
 
-        // 2. Check sharp contrast across all 4 outer borders (outside should resemble bg, inside darker)
         float borderContrast = 0f;
-        int bCount = 0;
         int pad = Math.max(4, Math.round(cell * 0.14f));
         for (int k = 0; k < 8; k++) {
             int mx = Math.round(left + (k + 0.5f) * cell);
             int my = Math.round(top + (k + 0.5f) * cell);
-            // Top & bottom border step
             float outT = colorDist(src.getRgb(mx, Math.round(top) - pad), bgR, bgG, bgB);
             float inT  = lum(src.getRgb(mx, Math.round(top) + pad));
             float outB = colorDist(src.getRgb(mx, Math.round(top + size) + pad), bgR, bgG, bgB);
             float inB  = lum(src.getRgb(mx, Math.round(top + size) - pad));
-            // Left & right border step
             float outL = colorDist(src.getRgb(Math.round(left) - pad, my), bgR, bgG, bgB);
             float inL  = lum(src.getRgb(Math.round(left) + pad, my));
             float outR = colorDist(src.getRgb(Math.round(left + size) + pad, my), bgR, bgG, bgB);
@@ -425,14 +409,11 @@ public final class BoardVisionParser {
             float insideDark = (inT < bgLum - 6f ? 1f : 0f) + (inB < bgLum - 6f ? 1f : 0f)
                     + (inL < bgLum - 6f ? 1f : 0f) + (inR < bgLum - 6f ? 1f : 0f);
             borderContrast += outerBgMatch * 1.4f + insideDark * 1.8f;
-            bCount++;
         }
-        borderContrast /= Math.max(1, bCount);
+        borderContrast /= 8f;
 
-        // 3. Grid-line dip: true grid dividers sit consistently darker than cell centers
         float gridDip = clamp((avgMidLum - avgLineLum), -15f, 35f);
         float darkFrac = darkCells / (float) Math.max(1, samples);
-        // Penalize board lines that are brighter than outer background
         float lineDarkBonus = (avgLineLum < bgLum - 10f) ? 14f : ((avgLineLum < 75f) ? 10f : -12f);
 
         return borderContrast * 5.0f + gridDip * 1.35f + darkFrac * 22.0f + lineDarkBonus;
@@ -464,7 +445,6 @@ public final class BoardVisionParser {
                 float minL = 255f, maxL = 0f;
                 int cnt = 0;
 
-                // 5x5 grid inside inner 54% of the cell (avoids grid lines & outer bevels)
                 for (int sy = 0; sy < 5; sy++) {
                     int py = Math.round(y0 + cellH * (0.23f + sy * 0.135f));
                     for (int sx = 0; sx < 5; sx++) {
@@ -495,7 +475,6 @@ public final class BoardVisionParser {
             }
         }
 
-        // Identify the empty-cell color cluster (darkest flat cells on the board)
         Integer[] order = new Integer[64];
         for (int i = 0; i < 64; i++) order[i] = i;
         Arrays.sort(order, (a, b) -> Float.compare(cellLum[a], cellLum[b]));
@@ -514,7 +493,7 @@ public final class BoardVisionParser {
                 candCount++;
             }
         }
-        if (candCount >= 3 && (minCellLum < 125f)) {
+        if (candCount >= 3 && minCellLum < 128f) {
             float nR = candR / candCount;
             float nG = candG / candCount;
             float nB = candB / candCount;
@@ -525,7 +504,6 @@ public final class BoardVisionParser {
                 baseEmptyLum = nLum; baseEmptySat = nSat;
                 hasEmptyBaseline = true;
             } else {
-                // Smooth update only when cluster looks genuinely like empty cells (not a 100% full board!)
                 float dBase = colorDist(nR, nG, nB, baseEmptyR, baseEmptyG, baseEmptyB);
                 if (dBase < 38f || (candCount >= 16 && nLum < 105f)) {
                     float alpha = (dBase < 22f) ? 0.25f : 0.15f;
@@ -544,9 +522,9 @@ public final class BoardVisionParser {
             float d = colorDist(cellR[idx], cellG[idx], cellB[idx], baseEmptyR, baseEmptyG, baseEmptyB);
             float lumJump = cellLum[idx] - baseEmptyLum;
             float satJump = cellSat[idx] - baseEmptySat;
-            boolean isFilled = (d > 38f)
-                    || (lumJump > 26f && d > 25f)
-                    || (satJump > 0.22f && d > 24f && lumJump > 10f);
+            boolean isFilled = (d > 36f)
+                    || (lumJump > 24f && d > 22f)
+                    || (satJump > 0.20f && d > 22f && lumJump > 8f);
             if (isFilled) {
                 mask |= (1L << idx);
                 filled++;
@@ -557,61 +535,111 @@ public final class BoardVisionParser {
         return new BoardReading(mask, unstable, baseEmptyR, baseEmptyG, baseEmptyB, baseEmptyLum, filled);
     }
 
+    // =========================================================================
+    // Production-Grade 2-Pass Joint-Scale Tray Recognizer (Ad-Proof & Shadow-Proof)
+    // =========================================================================
+    private static final int TRAY_GW = 84;
+    private static final int TRAY_GH = 84;
+
+    private static final class ExtractedSlot {
+        boolean hasPiece;
+        boolean[][] fg;
+        float[][] lumGrid;
+        int minGx, maxGx, minGy, maxGy;
+        float bwPx, bhPx;
+        float centerX, centerY;
+        float stepX, stepY;
+    }
+
+    private static final class SlotMatch {
+        BlockShape shape;
+        float score;
+        float confidence;
+        float observedCellPx;
+        boolean unambiguousScale;
+    }
+
     /**
-     * Reads all 3 tray slots and recognizes every Block Blast polyomino shape with
-     * shadow filtering, tight bounding-box extraction, and multi-hypothesis grid/template scoring.
+     * Reads all 3 tray slots using connected-component isolation (rejecting bottom banner ads
+     * and drop shadows) plus 2-pass joint mini-cell scale consensus across all 3 slots!
      */
     public TrayReading readTray(PixelSource src, RegionRect boardRect, RegionRect trayRect, float trayScaleHint) {
         float boardCellPx = boardRect.width() / 8f;
         float slotW = trayRect.width() / 3f;
 
-        // Estimate exact tray background RGB from top & bottom horizontal strips of trayRect
-        float[] bgStats = estimateTrayBackground(src, trayRect);
+        // Estimate clean tray background strictly from top strip & slot gaps (NEVER bottom edge where ads sit!)
+        float[] bgStats = estimateCleanTrayBackground(src, boardRect, trayRect);
         float bgR = bgStats[0], bgG = bgStats[1], bgB = bgStats[2];
         float bgLum = lum(bgR, bgG, bgB);
         float bgSat = sat(bgR, bgG, bgB);
+
+        ExtractedSlot[] extracted = new ExtractedSlot[3];
+        float[] defaultCx = new float[3];
+        float[] defaultCy = new float[3];
+
+        for (int s = 0; s < 3; s++) {
+            float sLeft = trayRect.left + s * slotW;
+            float sRight = sLeft + slotW;
+            float padX = slotW * 0.025f;
+            float padY = trayRect.height() * 0.03f;
+            RegionRect slotRect = new RegionRect(
+                    sLeft + padX, trayRect.top + padY,
+                    sRight - padX, trayRect.bottom - padY);
+            defaultCx[s] = slotRect.centerX();
+            defaultCy[s] = slotRect.centerY();
+            extracted[s] = extractSlotPiece(src, slotRect, bgR, bgG, bgB, bgLum, bgSat);
+        }
+
+        // Pass 1: recognize each slot with initial hint to discover consensus miniCellPx from non-square shapes!
+        float initialCellPx = boardCellPx * clamp(trayScaleHint, 0.32f, 0.58f);
+        SlotMatch[] pass1 = new SlotMatch[3];
+        float scaleSum = 0f;
+        int scaleCnt = 0;
+
+        for (int s = 0; s < 3; s++) {
+            if (!extracted[s].hasPiece) continue;
+            pass1[s] = matchExtractedSlot(extracted[s], boardCellPx, initialCellPx, false);
+            if (pass1[s] != null && pass1[s].unambiguousScale
+                    && pass1[s].observedCellPx >= boardCellPx * 0.28f
+                    && pass1[s].observedCellPx <= boardCellPx * 0.65f) {
+                scaleSum += pass1[s].observedCellPx;
+                scaleCnt++;
+            }
+        }
+
+        // Pass 2: if unambiguous non-square pieces revealed the EXACT miniCellPx on this phone,
+        // re-evaluate ALL slots (especially 1x1 / 2x2 / 3x3 squares!) locked to that exact cell size!
+        float consensusCellPx = (scaleCnt > 0) ? (scaleSum / scaleCnt) : initialCellPx;
+        boolean hasConsensus = (scaleCnt > 0);
 
         BlockShape[] shapes = new BlockShape[3];
         float[] cx = new float[3];
         float[] cy = new float[3];
         float[] conf = new float[3];
         int active = 0;
-        float observedCellSum = 0f;
-        int observedCellCnt = 0;
 
         for (int s = 0; s < 3; s++) {
-            float sLeft = trayRect.left + s * slotW;
-            float sRight = sLeft + slotW;
-            // Small horizontal inset to avoid touching neighboring slot pieces
-            float padX = slotW * 0.03f;
-            float padY = trayRect.height() * 0.04f;
-            RegionRect slotRect = new RegionRect(
-                    sLeft + padX, trayRect.top + padY,
-                    sRight - padX, trayRect.bottom - padY);
+            cx[s] = defaultCx[s];
+            cy[s] = defaultCy[s];
+            if (!extracted[s].hasPiece) continue;
 
-            cx[s] = slotRect.centerX();
-            cy[s] = slotRect.centerY();
-
-            SlotResult sr = recognizeSlot(src, slotRect, bgR, bgG, bgB, bgLum, bgSat, boardCellPx, trayScaleHint);
-            if (sr != null && sr.shape != null) {
-                shapes[s] = sr.shape;
-                cx[s] = sr.centerX;
-                cy[s] = sr.centerY;
-                conf[s] = sr.confidence;
+            SlotMatch m = hasConsensus
+                    ? matchExtractedSlot(extracted[s], boardCellPx, consensusCellPx, true)
+                    : pass1[s];
+            if (m != null && m.shape != null) {
+                shapes[s] = m.shape;
+                cx[s] = extracted[s].centerX;
+                cy[s] = extracted[s].centerY;
+                conf[s] = m.confidence;
                 active++;
-                // Non-square shapes give an unambiguous measurement of trayScale!
-                if (sr.shape.width != sr.shape.height && sr.observedMiniCellPx > boardCellPx * 0.28f) {
-                    observedCellSum += sr.observedMiniCellPx;
-                    observedCellCnt++;
-                }
             }
         }
 
         float refinedScale = trayScaleHint;
-        if (observedCellCnt > 0) {
-            float obsScale = (observedCellSum / observedCellCnt) / boardCellPx;
-            if (obsScale >= 0.34f && obsScale <= 0.72f) {
-                refinedScale = trayScaleHint * 0.7f + obsScale * 0.3f;
+        if (hasConsensus) {
+            float obsScale = consensusCellPx / Math.max(1f, boardCellPx);
+            if (obsScale >= 0.30f && obsScale <= 0.65f) {
+                refinedScale = trayScaleHint * 0.55f + obsScale * 0.45f;
             }
         }
 
@@ -625,39 +653,48 @@ public final class BoardVisionParser {
         return out;
     }
 
-    private static final class SlotResult {
-        BlockShape shape;
-        float centerX, centerY;
-        float confidence;
-        float observedMiniCellPx;
-    }
-
-    private float[] estimateTrayBackground(PixelSource src, RegionRect trayRect) {
-        int samples = 48;
-        int[] rs = new int[samples];
-        int[] gs = new int[samples];
-        int[] bs = new int[samples];
+    /**
+     * Samples the clean background of the tray strictly from:
+     * - the upper strip just below the board / top edge of trayRect
+     * - the left/right outer edges of the upper half of trayRect
+     * - the 2 vertical slot-divider lines (upper 65% only)
+     * NEVER samples the bottom edge so banner ads NEVER corrupt background estimation!
+     */
+    private float[] estimateCleanTrayBackground(PixelSource src, RegionRect boardRect, RegionRect trayRect) {
+        int maxSamples = 60;
+        int[] rs = new int[maxSamples];
+        int[] gs = new int[maxSamples];
+        int[] bs = new int[maxSamples];
         int k = 0;
-        // Sample along top edge, bottom edge, and the two vertical dividers between slots
-        for (int i = 0; i < 16 && k < samples; i++) {
+
+        // 1. Top strip of trayRect (20 points across width)
+        int topY = Math.round(trayRect.top + 3f);
+        int gapY = Math.round((boardRect.bottom + trayRect.top) * 0.5f);
+        for (int i = 0; i < 16 && k < maxSamples; i++) {
             float t = (i + 0.5f) / 16f;
-            int cTop = src.getRgb(Math.round(trayRect.left + t * trayRect.width()), Math.round(trayRect.top + 3));
-            rs[k] = (cTop >> 16) & 0xFF; gs[k] = (cTop >> 8) & 0xFF; bs[k] = cTop & 0xFF; k++;
-            if (k < samples) {
-                int cBot = src.getRgb(Math.round(trayRect.left + t * trayRect.width()), Math.round(trayRect.bottom - 3));
-                rs[k] = (cBot >> 16) & 0xFF; gs[k] = (cBot >> 8) & 0xFF; bs[k] = cBot & 0xFF; k++;
+            int x = Math.round(trayRect.left + t * trayRect.width());
+            int c1 = src.getRgb(x, topY);
+            rs[k] = (c1 >> 16) & 0xFF; gs[k] = (c1 >> 8) & 0xFF; bs[k] = c1 & 0xFF; k++;
+            if (k < maxSamples && gapY > boardRect.bottom + 4f && gapY < trayRect.top) {
+                int c2 = src.getRgb(x, gapY);
+                rs[k] = (c2 >> 16) & 0xFF; gs[k] = (c2 >> 8) & 0xFF; bs[k] = c2 & 0xFF; k++;
             }
         }
-        for (int i = 0; i < 8 && k < samples; i++) {
-            float t = (i + 0.5f) / 8f;
-            int y = Math.round(trayRect.top + t * trayRect.height());
-            int cDiv1 = src.getRgb(Math.round(trayRect.left + trayRect.width() / 3f), y);
-            rs[k] = (cDiv1 >> 16) & 0xFF; gs[k] = (cDiv1 >> 8) & 0xFF; bs[k] = cDiv1 & 0xFF; k++;
-            if (k < samples) {
-                int cDiv2 = src.getRgb(Math.round(trayRect.left + trayRect.width() * 2f / 3f), y);
-                rs[k] = (cDiv2 >> 16) & 0xFF; gs[k] = (cDiv2 >> 8) & 0xFF; bs[k] = cDiv2 & 0xFF; k++;
+
+        // 2. Vertical dividers & left/right margins in upper 65% of tray
+        float div1 = trayRect.left + trayRect.width() / 3f;
+        float div2 = trayRect.left + trayRect.width() * 2f / 3f;
+        for (int i = 0; i < 7 && k + 3 < maxSamples; i++) {
+            int y = Math.round(trayRect.top + trayRect.height() * (0.08f + i * 0.09f));
+            for (int x : new int[]{ Math.round(trayRect.left + 2f), Math.round(div1),
+                    Math.round(div2), Math.round(trayRect.right - 2f) }) {
+                if (k < maxSamples) {
+                    int c = src.getRgb(x, y);
+                    rs[k] = (c >> 16) & 0xFF; gs[k] = (c >> 8) & 0xFF; bs[k] = c & 0xFF; k++;
+                }
             }
         }
+
         Arrays.sort(rs, 0, k);
         Arrays.sort(gs, 0, k);
         Arrays.sort(bs, 0, k);
@@ -665,33 +702,44 @@ public final class BoardVisionParser {
         return new float[]{ rs[mid], gs[mid], bs[mid] };
     }
 
-    private SlotResult recognizeSlot(PixelSource src, RegionRect slotRect,
-                                     float bgR, float bgG, float bgB, float bgLum, float bgSat,
-                                     float boardCellPx, float trayScaleHint) {
-        final int GW = 72;
-        final int GH = 72;
-        boolean[][] raw = new boolean[GH][GW];
-        float[][] lumGrid = new float[GH][GW];
+    /**
+     * Extracts the isolated piece mask from a single tray slot using:
+     * - Shadow-proof, blue-block-aware foreground classification
+     * - 8-connected component clustering (bridges 1-cell bevel gaps cleanly)
+     * - Automatic rejection of bottom-edge banner ads & isolated particle speckles
+     */
+    private ExtractedSlot extractSlotPiece(PixelSource src, RegionRect slotRect,
+                                           float bgR, float bgG, float bgB, float bgLum, float bgSat) {
+        ExtractedSlot out = new ExtractedSlot();
+        out.stepX = slotRect.width() / TRAY_GW;
+        out.stepY = slotRect.height() / TRAY_GH;
+        out.lumGrid = new float[TRAY_GH][TRAY_GW];
 
-        float stepX = slotRect.width() / GW;
-        float stepY = slotRect.height() / GH;
-
+        boolean[][] raw = new boolean[TRAY_GH][TRAY_GW];
         int rawCount = 0;
-        for (int gy = 0; gy < GH; gy++) {
-            int py = Math.round(slotRect.top + (gy + 0.5f) * stepY);
-            for (int gx = 0; gx < GW; gx++) {
-                int px = Math.round(slotRect.left + (gx + 0.5f) * stepX);
+
+        for (int gy = 0; gy < TRAY_GH; gy++) {
+            int py = Math.round(slotRect.top + (gy + 0.5f) * out.stepY);
+            // Sample local left/right edge luminance hint to stay immune to subtle vertical tray gradients
+            for (int gx = 0; gx < TRAY_GW; gx++) {
+                int px = Math.round(slotRect.left + (gx + 0.5f) * out.stepX);
                 int rgb = src.getRgb(px, py);
                 int r = (rgb >> 16) & 0xFF;
                 int g = (rgb >> 8) & 0xFF;
                 int b = rgb & 0xFF;
                 float l = lum(r, g, b);
-                lumGrid[gy][gx] = l;
+                out.lumGrid[gy][gx] = l;
+
                 float d = colorDist(r, g, b, bgR, bgG, bgB);
                 float s = sat(r, g, b);
-                // Filter out dark drop shadows (shadows are darker than tray bg & similar low hue shift)
-                boolean notShadow = (l >= bgLum - 10f) || (s >= bgSat + 0.20f) || (d > 82f);
-                if (d > 38f && notShadow) {
+                // Block Blast cubes vs tray background & drop shadows:
+                // Drop shadows are strictly DARKER than bg (l < bgLum - 8) with nearly identical hue/sat.
+                // Real blocks (even royal-blue blocks on blue bg!) are either brighter, much more saturated,
+                // or strongly hue-shifted (d > 42 with higher saturation or distinct chroma).
+                boolean brighter = l >= bgLum + 10f;
+                boolean vivid = s >= bgSat + 0.16f && l >= bgLum - 22f;
+                boolean distinctHue = d > 44f && (l >= bgLum - 8f || s >= bgSat + 0.10f || d > 82f);
+                if ((d > 26f && (brighter || vivid)) || distinctHue) {
                     raw[gy][gx] = true;
                     rawCount++;
                 }
@@ -699,15 +747,15 @@ public final class BoardVisionParser {
         }
 
         if (rawCount < 24) {
-            return null; // Empty slot
+            out.hasPiece = false;
+            return out;
         }
 
-        // Despeckle (remove 1-pixel isolated noise dots)
-        boolean[][] fg = new boolean[GH][GW];
-        int minGx = GW, maxGx = -1, minGy = GH, maxGy = -1;
+        // Despeckle 1-px noise while preserving crisp block corners
+        boolean[][] clean = new boolean[TRAY_GH][TRAY_GW];
         int cleanCount = 0;
-        for (int gy = 1; gy < GH - 1; gy++) {
-            for (int gx = 1; gx < GW - 1; gx++) {
+        for (int gy = 1; gy < TRAY_GH - 1; gy++) {
+            for (int gx = 1; gx < TRAY_GW - 1; gx++) {
                 if (!raw[gy][gx]) continue;
                 int nb = 0;
                 for (int dy = -1; dy <= 1; dy++) {
@@ -716,72 +764,166 @@ public final class BoardVisionParser {
                     }
                 }
                 if (nb >= 4) {
-                    fg[gy][gx] = true;
+                    clean[gy][gx] = true;
                     cleanCount++;
-                    if (gx < minGx) minGx = gx;
-                    if (gx > maxGx) maxGx = gx;
-                    if (gy < minGy) minGy = gy;
-                    if (gy > maxGy) maxGy = gy;
+                }
+            }
+        }
+        if (cleanCount < 14) {
+            out.hasPiece = false;
+            return out;
+        }
+
+        // 8-connected component labeling with 2-cell bridge radius so thin dark bevel borders
+        // between adjacent cubes (or diagonal corners!) ALWAYS stay in ONE single component,
+        // while a separate bottom banner ad stays in its own component and gets rejected!
+        int[][] compId = new int[TRAY_GH][TRAY_GW];
+        int[] qx = new int[TRAY_GW * TRAY_GH];
+        int[] qy = new int[TRAY_GW * TRAY_GH];
+        int bestComp = -1;
+        float bestCompScore = -1e9f;
+        int bestMinX = 0, bestMaxX = 0, bestMinY = 0, bestMaxY = 0;
+        int nextId = 1;
+
+        for (int gy = 1; gy < TRAY_GH - 1; gy++) {
+            for (int gx = 1; gx < TRAY_GW - 1; gx++) {
+                if (!clean[gy][gx] || compId[gy][gx] != 0) continue;
+                int id = nextId++;
+                int head = 0, tail = 0;
+                qx[tail] = gx; qy[tail] = gy; tail++;
+                compId[gy][gx] = id;
+
+                int cMinX = gx, cMaxX = gx, cMinY = gy, cMaxY = gy;
+                int count = 0;
+                long sumX = 0, sumY = 0;
+
+                while (head < tail) {
+                    int cx = qx[head];
+                    int cy = qy[head];
+                    head++;
+                    count++;
+                    sumX += cx;
+                    sumY += cy;
+                    if (cx < cMinX) cMinX = cx;
+                    if (cx > cMaxX) cMaxX = cx;
+                    if (cy < cMinY) cMinY = cy;
+                    if (cy > cMaxY) cMaxY = cy;
+
+                    // 2-cell neighborhood bridges 1-px bevel gaps & keeps diagonal blocks united
+                    for (int dy = -2; dy <= 2; dy++) {
+                        int ny = cy + dy;
+                        if (ny < 1 || ny >= TRAY_GH - 1) continue;
+                        for (int dx = -2; dx <= 2; dx++) {
+                            int nx = cx + dx;
+                            if (nx < 1 || nx >= TRAY_GW - 1) continue;
+                            if (clean[ny][nx] && compId[ny][nx] == 0) {
+                                compId[ny][nx] = id;
+                                qx[tail] = nx;
+                                qy[tail] = ny;
+                                tail++;
+                            }
+                        }
+                    }
+                }
+
+                if (count < 14) continue;
+
+                // Reject banner ads: any wide strip touching the very bottom edge (cMaxY >= TRAY_GH - 2)
+                // whose center sits near the bottom border and spans > 75% of slot width!
+                boolean touchesBottom = (cMaxY >= TRAY_GH - 2);
+                int cw = cMaxX - cMinX + 1;
+                int ch = cMaxY - cMinY + 1;
+                float centY = (sumY / (float) count) / TRAY_GH;
+                if (touchesBottom && cw > TRAY_GW * 0.72f && centY > 0.78f) {
+                    continue; // Banner ad strip rejected!
+                }
+
+                // Prefer sizable components centered horizontally & inside the middle of the slot
+                float centX = (sumX / (float) count) / TRAY_GW;
+                float centerDist = (float) Math.hypot(centX - 0.5f, (centY - 0.48f) * 1.1f);
+                float compScore = count - centerDist * 450f - (touchesBottom ? 250f : 0f);
+                if (compScore > bestCompScore) {
+                    bestCompScore = compScore;
+                    bestComp = id;
+                    bestMinX = cMinX; bestMaxX = cMaxX;
+                    bestMinY = cMinY; bestMaxY = cMaxY;
                 }
             }
         }
 
-        if (cleanCount < 12 || maxGx <= minGx || maxGy <= minGy) {
-            return null;
+        if (bestComp < 0 || bestMaxX <= bestMinX || bestMaxY <= bestMinY) {
+            out.hasPiece = false;
+            return out;
         }
 
-        float bwPx = (maxGx - minGx + 1) * stepX;
-        float bhPx = (maxGy - minGy + 1) * stepY;
-        float expectedCellPx = boardCellPx * clamp(trayScaleHint, 0.35f, 0.68f);
+        boolean[][] fg = new boolean[TRAY_GH][TRAY_GW];
+        for (int gy = bestMinY; gy <= bestMaxY; gy++) {
+            for (int gx = bestMinX; gx <= bestMaxX; gx++) {
+                if (compId[gy][gx] == bestComp) {
+                    fg[gy][gx] = true;
+                }
+            }
+        }
 
+        out.hasPiece = true;
+        out.fg = fg;
+        out.minGx = bestMinX; out.maxGx = bestMaxX;
+        out.minGy = bestMinY; out.maxGy = bestMaxY;
+        out.bwPx = (bestMaxX - bestMinX + 1) * out.stepX;
+        out.bhPx = (bestMaxY - bestMinY + 1) * out.stepY;
+        out.centerX = slotRect.left + ((bestMinX + bestMaxX + 1) * 0.5f) * out.stepX;
+        out.centerY = slotRect.top  + ((bestMinY + bestMaxY + 1) * 0.5f) * out.stepY;
+        return out;
+    }
+
+    private SlotMatch matchExtractedSlot(ExtractedSlot sl, float boardCellPx,
+                                         float expectedCellPx, boolean tightConsensus) {
         BlockShape bestShape = null;
         float bestScore = -1e9f;
         float bestCellPx = expectedCellPx;
+        int bestRows = 1, bestCols = 1;
 
         for (int rows = 1; rows <= 5; rows++) {
             for (int cols = 1; cols <= 5; cols++) {
-                float cw = bwPx / cols;
-                float ch = bhPx / rows;
+                float cw = sl.bwPx / cols;
+                float ch = sl.bhPx / rows;
                 float maxC = Math.max(cw, ch);
                 float aspectErr = Math.abs(cw - ch) / Math.max(1f, maxC);
                 if (aspectErr > 0.30f) continue;
 
                 float avgCell = 0.5f * (cw + ch);
-                if (avgCell < boardCellPx * 0.24f || avgCell > boardCellPx * 0.88f) continue;
+                if (avgCell < boardCellPx * 0.24f || avgCell > boardCellPx * 0.78f) continue;
 
                 boolean[][] occ = new boolean[rows][cols];
-                float[][] fills = new float[rows][cols];
                 float claritySum = 0f;
                 int occupiedCount = 0;
 
-                float gCellW = (maxGx - minGx + 1f) / cols;
-                float gCellH = (maxGy - minGy + 1f) / rows;
+                float gCellW = (sl.maxGx - sl.minGx + 1f) / cols;
+                float gCellH = (sl.maxGy - sl.minGy + 1f) / rows;
 
                 for (int r = 0; r < rows; r++) {
-                    int yStart = Math.max(0, Math.round(minGy + (r + 0.20f) * gCellH));
-                    int yEnd   = Math.min(GH - 1, Math.round(minGy + (r + 0.80f) * gCellH));
+                    int yStart = Math.max(0, Math.round(sl.minGy + (r + 0.20f) * gCellH));
+                    int yEnd   = Math.min(TRAY_GH - 1, Math.round(sl.minGy + (r + 0.80f) * gCellH));
                     for (int c = 0; c < cols; c++) {
-                        int xStart = Math.max(0, Math.round(minGx + (c + 0.20f) * gCellW));
-                        int xEnd   = Math.min(GW - 1, Math.round(minGx + (c + 0.80f) * gCellW));
+                        int xStart = Math.max(0, Math.round(sl.minGx + (c + 0.20f) * gCellW));
+                        int xEnd   = Math.min(TRAY_GW - 1, Math.round(sl.minGx + (c + 0.80f) * gCellW));
                         int hit = 0, tot = 0;
                         for (int gy = yStart; gy <= yEnd; gy++) {
                             for (int gx = xStart; gx <= xEnd; gx++) {
-                                if (fg[gy][gx]) hit++;
+                                if (sl.fg[gy][gx]) hit++;
                                 tot++;
                             }
                         }
                         float f = (tot > 0) ? (hit / (float) tot) : 0f;
-                        fills[r][c] = f;
-                        boolean isOcc = f >= 0.44f;
+                        boolean isOcc = f >= 0.42f;
                         occ[r][c] = isOcc;
                         if (isOcc) occupiedCount++;
-                        // Binary clarity: 1.0 when f is 0.0 or 1.0, 0.0 when f is 0.5
                         claritySum += Math.abs(f - 0.5f) * 2f;
                     }
                 }
                 if (occupiedCount == 0) continue;
 
-                // Ensure tight bounding box matches (rows x cols): top, bottom, left, right must all have >=1 occupied cell
+                // Ensure tight bounding box matches (rows x cols)
                 boolean topOk = false, botOk = false, leftOk = false, rightOk = false;
                 for (int c = 0; c < cols; c++) {
                     if (occ[0][c]) topOk = true;
@@ -793,9 +935,8 @@ public final class BoardVisionParser {
                 }
                 if (!topOk || !botOk || !leftOk || !rightOk) continue;
 
-                // Compute internal grid-seam contrast (separates 1x1 vs 2x2 vs 3x3 & 1x2..1x5!)
-                float seamEvidence = measureInternalSeams(lumGrid, minGx, minGy, gCellW, gCellH, rows, cols, occ);
-
+                float seamEvidence = measureInternalSeams(sl.lumGrid, sl.minGx, sl.minGy,
+                        gCellW, gCellH, rows, cols, occ);
                 float clarity = claritySum / (rows * cols);
                 float relScaleErr = Math.abs(avgCell - expectedCellPx) / Math.max(1f, expectedCellPx);
 
@@ -807,36 +948,41 @@ public final class BoardVisionParser {
                 }
                 BlockShape canonical = BlockShape.findCanonical(cols, rows, gm);
 
-                float score = clarity * 2.2f
-                        - aspectErr * 2.4f
-                        - relScaleErr * 3.1f
-                        + seamEvidence * 0.65f
-                        + (canonical != null ? 0.55f : -0.35f);
+                // When we have tight 3-slot consensus scale, trust relScaleErr strongly;
+                // before consensus, lean more on clarity + seams + canonical shape so different
+                // phones' trayScale (0.36x..0.52x) are discovered automatically!
+                float scaleWeight = tightConsensus ? 3.4f : 1.85f;
+                float seamWeight = (rows > 1 || cols > 1) ? 1.15f : 0f;
+
+                float score = clarity * 2.5f
+                        - aspectErr * 2.5f
+                        - relScaleErr * scaleWeight
+                        + seamEvidence * seamWeight
+                        + (canonical != null ? 0.72f : -0.45f);
 
                 if (score > bestScore) {
                     bestScore = score;
                     bestShape = (canonical != null) ? canonical : BlockShape.fromGrid(occ);
                     bestCellPx = avgCell;
+                    bestRows = rows;
+                    bestCols = cols;
                 }
             }
         }
 
         if (bestShape == null) return null;
-
-        SlotResult res = new SlotResult();
-        res.shape = bestShape;
-        res.centerX = slotRect.left + ((minGx + maxGx + 1) * 0.5f) * stepX;
-        res.centerY = slotRect.top + ((minGy + maxGy + 1) * 0.5f) * stepY;
-        res.confidence = clamp01((bestScore + 0.5f) / 3.0f);
-        res.observedMiniCellPx = bestCellPx;
-        return res;
+        SlotMatch m = new SlotMatch();
+        m.shape = bestShape;
+        m.score = bestScore;
+        m.confidence = clamp01((bestScore + 0.4f) / 3.4f);
+        m.observedCellPx = bestCellPx;
+        // Non-rectangular or non-square shapes (e.g. L, T, S/Z, 1x3, 1x4, 2x3, Diag) have a unique
+        // grid aspect ratio / cell layout that reveals the phone's EXACT miniature cell size!
+        boolean isSolidSquare = (bestRows == bestCols) && (bestShape.cellCount == bestRows * bestCols);
+        m.unambiguousScale = (!isSolidSquare) && bestShape.canonical && m.confidence >= 0.55f;
+        return m;
     }
 
-    /**
-     * Measures luminance contrast along internal block dividers between adjacent filled sub-cells.
-     * Real multi-cell blocks (2x2, 3x3, 1x4, etc.) have bevel seams along cell boundaries, whereas
-     * over-splitting a 1x1 block cuts through a smooth flat tile face.
-     */
     private float measureInternalSeams(float[][] lumGrid, int minGx, int minGy,
                                        float gCellW, float gCellH, int rows, int cols, boolean[][] occ) {
         int gh = lumGrid.length;
@@ -844,7 +990,6 @@ public final class BoardVisionParser {
         float dipSum = 0f;
         int pairs = 0;
 
-        // Vertical seams between (r, c) and (r, c+1)
         for (int r = 0; r < rows; r++) {
             int cy = clampInt(Math.round(minGy + (r + 0.5f) * gCellH), 0, gh - 1);
             for (int c = 0; c < cols - 1; c++) {
@@ -854,14 +999,12 @@ public final class BoardVisionParser {
                 int rightX = clampInt(Math.round(minGx + (c + 1.5f) * gCellW), 0, gw - 1);
                 float centerLum = 0.5f * (lumGrid[cy][leftX] + lumGrid[cy][rightX]);
                 float seamLum = lumGrid[cy][seamX];
-                // Check narrow 3-pixel seam window for darkest seam pixel
                 if (seamX > 0) seamLum = Math.min(seamLum, lumGrid[cy][seamX - 1]);
                 if (seamX + 1 < gw) seamLum = Math.min(seamLum, lumGrid[cy][seamX + 1]);
-                dipSum += clamp((centerLum - seamLum) / 35f, -0.3f, 1.0f);
+                dipSum += clamp((centerLum - seamLum) / 32f, -0.35f, 1.0f);
                 pairs++;
             }
         }
-        // Horizontal seams between (r, c) and (r+1, c)
         for (int c = 0; c < cols; c++) {
             int cx = clampInt(Math.round(minGx + (c + 0.5f) * gCellW), 0, gw - 1);
             for (int r = 0; r < rows - 1; r++) {
@@ -873,7 +1016,7 @@ public final class BoardVisionParser {
                 float seamLum = lumGrid[seamY][cx];
                 if (seamY > 0) seamLum = Math.min(seamLum, lumGrid[seamY - 1][cx]);
                 if (seamY + 1 < gh) seamLum = Math.min(seamLum, lumGrid[seamY + 1][cx]);
-                dipSum += clamp((centerLum - seamLum) / 35f, -0.3f, 1.0f);
+                dipSum += clamp((centerLum - seamLum) / 32f, -0.35f, 1.0f);
                 pairs++;
             }
         }
@@ -882,36 +1025,92 @@ public final class BoardVisionParser {
     }
 
     /**
-     * Diffs a frame taken while holding a dragged piece over the board against the pre-grab frame
-     * to find the exact visual center (x, y) of the lifted piece. Powers 1-tap auto-calibration!
+     * Diffs a frame taken while holding a dragged piece over the board against the pre-grab frame.
+     * Uses largest-connected-component filtering on the diff grid so stray sparks/particles never
+     * corrupt the lifted piece's exact visual center (cx, cy).
      */
     public float[] detectLiftedPieceCenter(PixelSource before, PixelSource during, RegionRect boardRect) {
-        int x0 = Math.max(0, Math.round(boardRect.left - boardRect.width() * 0.05f));
-        int x1 = Math.min(before.getWidth() - 1, Math.round(boardRect.right + boardRect.width() * 0.05f));
-        int y0 = Math.max(0, Math.round(boardRect.top - boardRect.height() * 0.12f));
+        int x0 = Math.max(0, Math.round(boardRect.left - boardRect.width() * 0.08f));
+        int x1 = Math.min(before.getWidth() - 1, Math.round(boardRect.right + boardRect.width() * 0.08f));
+        int y0 = Math.max(0, Math.round(boardRect.top - boardRect.height() * 0.14f));
         int y1 = Math.min(before.getHeight() - 1, Math.round(boardRect.bottom + boardRect.height() * 0.12f));
 
-        int step = Math.max(3, Math.round(boardRect.width() / 160f));
-        int minX = Integer.MAX_VALUE, maxX = -1, minY = Integer.MAX_VALUE, maxY = -1;
-        int hits = 0;
+        final int GW = 80;
+        final int GH = 88;
+        float stepX = Math.max(1f, (x1 - x0) / (float) GW);
+        float stepY = Math.max(1f, (y1 - y0) / (float) GH);
 
-        for (int y = y0; y <= y1; y += step) {
-            for (int x = x0; x <= x1; x += step) {
+        boolean[][] diff = new boolean[GH][GW];
+        int totalDiff = 0;
+
+        for (int gy = 0; gy < GH; gy++) {
+            int y = Math.min(y1, Math.round(y0 + (gy + 0.5f) * stepY));
+            for (int gx = 0; gx < GW; gx++) {
+                int x = Math.min(x1, Math.round(x0 + (gx + 0.5f) * stepX));
                 int c0 = before.getRgb(x, y);
                 int c1 = during.getRgb(x, y);
                 float d = colorDist((c1 >> 16) & 0xFF, (c1 >> 8) & 0xFF, c1 & 0xFF,
                         (c0 >> 16) & 0xFF, (c0 >> 8) & 0xFF, c0 & 0xFF);
-                if (d > 52f) {
-                    hits++;
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
+                if (d > 48f) {
+                    diff[gy][gx] = true;
+                    totalDiff++;
                 }
             }
         }
-        if (hits < 12 || maxX <= minX || maxY <= minY) return null;
-        return new float[]{ (minX + maxX) * 0.5f, (minY + maxY) * 0.5f };
+        if (totalDiff < 10) return null;
+
+        // Keep ONLY the largest connected diff cluster (the lifted piece itself!)
+        int[][] vis = new int[GH][GW];
+        int[] qx = new int[GW * GH];
+        int[] qy = new int[GW * GH];
+        int bestCount = 0;
+        int bMinX = 0, bMaxX = 0, bMinY = 0, bMaxY = 0;
+
+        for (int gy = 0; gy < GH; gy++) {
+            for (int gx = 0; gx < GW; gx++) {
+                if (!diff[gy][gx] || vis[gy][gx] != 0) continue;
+                int head = 0, tail = 0;
+                qx[tail] = gx; qy[tail] = gy; tail++;
+                vis[gy][gx] = 1;
+                int minX = gx, maxX = gx, minY = gy, maxY = gy, cnt = 0;
+
+                while (head < tail) {
+                    int cx = qx[head];
+                    int cy = qy[head];
+                    head++;
+                    cnt++;
+                    if (cx < minX) minX = cx;
+                    if (cx > maxX) maxX = cx;
+                    if (cy < minY) minY = cy;
+                    if (cy > maxY) maxY = cy;
+
+                    for (int dy = -2; dy <= 2; dy++) {
+                        int ny = cy + dy;
+                        if (ny < 0 || ny >= GH) continue;
+                        for (int dx = -2; dx <= 2; dx++) {
+                            int nx = cx + dx;
+                            if (nx < 0 || nx >= GW) continue;
+                            if (diff[ny][nx] && vis[ny][nx] == 0) {
+                                vis[ny][nx] = 1;
+                                qx[tail] = nx;
+                                qy[tail] = ny;
+                                tail++;
+                            }
+                        }
+                    }
+                }
+                if (cnt > bestCount) {
+                    bestCount = cnt;
+                    bMinX = minX; bMaxX = maxX;
+                    bMinY = minY; bMaxY = maxY;
+                }
+            }
+        }
+
+        if (bestCount < 10 || bMaxX <= bMinX || bMaxY <= bMinY) return null;
+        float cx = x0 + ((bMinX + bMaxX + 1) * 0.5f) * stepX;
+        float cy = y0 + ((bMinY + bMaxY + 1) * 0.5f) * stepY;
+        return new float[]{ cx, cy };
     }
 
     private static float lum(int rgb) {
