@@ -137,6 +137,7 @@ interface SimpleBall {
   finishTime: number;
   bestY: number;
   stallTime: number;
+  stallStrikes: number;
 }
 
 export class SimpleMarbleSimulation {
@@ -225,6 +226,7 @@ export class SimpleMarbleSimulation {
         finishTime: 0,
         bestY: by,
         stallTime: 0,
+        stallStrikes: 0,
       };
     });
 
@@ -478,17 +480,27 @@ export class SimpleMarbleSimulation {
       } else {
         this.collideCourse(m);
 
-        // Anti-stall micro-nudge so 24-marble funnel jams always clear naturally
+        // Anti-stall escape so 24-marble funnel jams always clear naturally
         if (m.place === 0) {
-          if (m.y > m.bestY + 4) {
+          if (m.y > m.bestY + 18) {
             m.bestY = m.y;
             m.stallTime = 0;
+            m.stallStrikes = 0;
           } else {
             m.stallTime += dt;
-            if (m.stallTime > 1.75) {
-              m.vx += (this.rng() - 0.5) * 290;
-              m.vy -= 145;
-              m.stallTime = 0.45;
+            if (m.stallTime > 1.35) {
+              m.stallStrikes++;
+              if (m.y > this.finishY - 420 || m.stallStrikes >= 3) {
+                const targetX = 360 + (this.rng() - 0.5) * 44;
+                m.x += (targetX - m.x) * 0.28;
+                m.y += 26;
+                m.vx = (targetX - m.x) * 1.8;
+                m.vy = 240;
+              } else {
+                m.vx += (this.rng() > 0.5 ? 1 : -1) * 260;
+                m.vy = -175;
+              }
+              m.stallTime = 0;
             }
           }
 

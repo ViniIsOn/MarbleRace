@@ -104,6 +104,7 @@ public final class SimpleMarbleEngine {
         public float finishTime = -1f;
         public float bestY = 0f;
         public float stallTime = 0f;
+        public int stallStrikes = 0;
         public final float[] trailX = new float[TRAIL_LEN];
         public final float[] trailY = new float[TRAIL_LEN];
         public int trailCount = 0, trailCursor = 0;
@@ -208,28 +209,33 @@ public final class SimpleMarbleEngine {
                 addWall(CORRIDOR_R, py - 45f, CORRIDOR_R - 105f, py + 45f, 15f, false);
             }
         }
-        // Big Funnel Bottleneck #1
-        addWall(CORRIDOR_L, 3220f, 415f, 3470f, 18f, false);
-        addWall(CORRIDOR_R, 3220f, 665f, 3470f, 18f, false);
+        // Big Funnel Bottleneck #1 (wide 230px throat & steep slope)
+        addWall(CORRIDOR_L, 3200f, 425f, 3490f, 18f, false);
+        addWall(CORRIDOR_R, 3200f, 655f, 3490f, 18f, false);
 
         // SECTION 3 (3620..4760): Twin Split Chutes + Rotating Cross Windmills
-        pegs.add(new Peg(540f, 3630f, 28f, 1));
-        addWall(540f, 3670f, 540f, 4300f, 16f, false);
-        spinners.add(new Spinner(295f, 3890f, 115f, 0.4f, 2.5f, 14f, 4));
-        spinners.add(new Spinner(785f, 4090f, 115f, 1.1f, -2.5f, 14f, 4));
-        addWall(CORRIDOR_L, 4120f, 250f, 4260f, 15f, false);
-        addWall(CORRIDOR_R, 3820f, 830f, 3960f, 15f, false);
+        pegs.add(new Peg(540f, 3620f, 26f, 1));
+        addWall(540f, 3670f, 540f, 4260f, 15f, false);
+        spinners.add(new Spinner(295f, 3900f, 108f, 0.4f, 2.6f, 13f, 4));
+        spinners.add(new Spinner(785f, 4060f, 108f, 1.1f, -2.6f, 13f, 4));
+        addWall(CORRIDOR_L, 4100f, 215f, 4250f, 15f, false);
+        addWall(CORRIDOR_R, 3800f, 865f, 3950f, 15f, false);
         // Merge funnel
-        addWall(CORRIDOR_L, 4460f, 410f, 4710f, 18f, false);
-        addWall(CORRIDOR_R, 4460f, 670f, 4710f, 18f, false);
+        addWall(CORRIDOR_L, 4440f, 425f, 4730f, 18f, false);
+        addWall(CORRIDOR_R, 4440f, 655f, 4730f, 18f, false);
 
-        // SECTION 4 (4880..6050): Sunny Step Blocks & High-Bounce Pads (Print 2!)
+        // SECTION 4 (4880..6050): Sunny Step Blocks & Sloped Bounce Pads (Print 2!)
         for (int i = 0; i < 6; i++) {
             float by = 4920f + i * 175f;
             float side = (i % 2 == 0) ? -1f : 1f;
-            float bx = 540f + side * (160f + gen.nextInt(95));
-            addWall(bx - 85f, by, bx + 85f, by + side * 26f, 22f, true);
-            pegs.add(new Peg(540f - side * 190f, by + 75f, 28f, 2));
+            float bx = 540f + side * (155f + gen.nextInt(85));
+            // Always slope downward toward the center so marbles never trap on top!
+            if (side < 0) {
+                addWall(bx - 85f, by - 34f, bx + 85f, by + 42f, 20f, true);
+            } else {
+                addWall(bx - 85f, by + 42f, bx + 85f, by - 34f, 20f, true);
+            }
+            pegs.add(new Peg(540f - side * 185f, by + 75f, 26f, 2));
         }
 
         // SECTION 5 (6200..7460): Cosmic Zig-Zag Bank-Shots + Diamonds (Print 3!)
@@ -397,10 +403,12 @@ public final class SimpleMarbleEngine {
                 m.y = p.y + ny * minDist;
                 float vn = m.vx * nx + m.vy * ny;
                 if (vn < 0f) {
-                    float bounce = p.kind == 2 ? 2.15f : (p.kind == 1 ? 1.95f : 1.72f);
+                    float bounce = p.kind == 2 ? 1.84f : (p.kind == 1 ? 1.78f : 1.68f);
                     m.vx -= bounce * vn * nx;
                     m.vy -= bounce * vn * ny;
-                    if (p.kind == 2) m.vy = Math.min(m.vy, -460f);
+                    if (Math.abs(nx) < 0.22f) {
+                        m.vx += (rng.nextBoolean() ? 1f : -1f) * 85f;
+                    }
                 }
                 p.flash = 1f;
             }
@@ -415,22 +423,29 @@ public final class SimpleMarbleEngine {
                 }
             }
 
-            // Anti-jam micro-hop if a marble stalls for > 1.85s
+            // Anti-jam escape if a marble stalls
             if (m.place == 0) {
                 if (m.y > m.bestY + 28f) {
                     m.bestY = m.y;
                     m.stallTime = 0f;
+                    m.stallStrikes = 0;
                 } else {
                     m.stallTime += dt;
-                    if (m.stallTime > 1.85f) {
-                        if (m.y > 8420f) {
-                            m.vx += (540f - m.x) * 2.4f + (rng.nextFloat() - 0.5f) * 90f;
-                            m.vy = Math.max(m.vy, 220f);
+                    if (m.stallTime > 1.35f) {
+                        m.stallStrikes++;
+                        if (m.y > 8400f || m.stallStrikes >= 3) {
+                            // Clean slip toward corridor opening so no marble ever stays wedged
+                            float targetX = 540f + (rng.nextFloat() - 0.5f) * 80f;
+                            m.x += (targetX - m.x) * 0.28f;
+                            m.y += 36f;
+                            m.vx = (targetX - m.x) * 1.8f;
+                            m.vy = 280f;
                         } else {
-                            float dir = (m.x > 540f) ? -1f : 1f;
-                            if (Math.abs(m.x - 540f) < 90f) dir = rng.nextBoolean() ? 1f : -1f;
-                            m.vx += dir * 240f;
-                            m.vy = -220f;
+                            float dir = rng.nextBoolean() ? 1f : -1f;
+                            if (m.x < 180f) dir = 1f;
+                            else if (m.x > 900f) dir = -1f;
+                            m.vx += dir * 270f;
+                            m.vy = -190f;
                         }
                         m.stallTime = 0f;
                     }
@@ -497,12 +512,9 @@ public final class SimpleMarbleEngine {
 
         float vn = m.vx * nx + m.vy * ny;
         if (vn < 0f) {
-            float bounce = w.bouncy ? 2.08f : 1.56f;
+            float bounce = w.bouncy ? 1.82f : 1.54f;
             m.vx -= bounce * vn * nx;
             m.vy -= bounce * vn * ny;
-            if (w.bouncy && ny < -0.4f) {
-                m.vy = Math.min(m.vy, -480f);
-            }
         }
     }
 
