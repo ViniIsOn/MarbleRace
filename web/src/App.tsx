@@ -43,8 +43,9 @@ import { CharacterEditorModal } from './components/CharacterEditorModal';
 import { RaffleAndImportModal } from './components/RaffleAndImportModal';
 import { PostingKitModal } from './components/PostingKitModal';
 
-const STORAGE_KEY = 'marblelab_simple_mikan_racers_v6_google';
+const STORAGE_KEY = 'marblelab_simple_mikan_racers_v7_portraits';
 const LEGACY_KEYS = [
+  'marblelab_simple_mikan_racers_v6_google',
   'marblelab_simple_mikan_racers_v5_accurate',
   'marblelab_simple_mikan_racers_v4',
 ];
@@ -503,7 +504,7 @@ export function App() {
                     <span className="text-amber-400">& MIKAN</span>
                   </h1>
                   <span className="hidden sm:inline-block px-2 py-0.5 rounded-md bg-lime-400/15 text-lime-300 border border-lime-400/30 text-[10px] font-black uppercase">
-                    v3.3 • Google Imagens 🔍
+                    v3.4 • Retratos Oficiais 🎯
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 hidden sm:block">

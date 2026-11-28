@@ -6,8 +6,8 @@ android {
         applicationId 'com.viniison.marblerace'
         minSdk 26
         targetSdk 35
-        versionCode 22
-        versionName '3.3-google'
+        versionCode 23
+        versionName '3.4-portraits'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

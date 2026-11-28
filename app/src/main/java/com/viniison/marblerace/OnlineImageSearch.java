@@ -259,7 +259,7 @@ final class OnlineImageSearch {
         body.addView(grid, new LinearLayout.LayoutParams(-1, dp(320)));
 
         dialog = new AlertDialog.Builder(activity)
-            .setTitle("GOOGLE IMAGENS • ESCOLHER FOTO")
+            .setTitle("ESCOLHER FOTO DO PERSONAGEM")
             .setView(body)
             .setNegativeButton("Fechar", null)
             .create();
@@ -314,7 +314,7 @@ final class OnlineImageSearch {
             return;
         }
         final int serial = ++searchSerial;
-        status.setText("Buscando no Google Imagens por \"" + q + "\"...");
+        status.setText("Buscando retratos de \"" + q + "\"...");
         loading.setVisibility(View.VISIBLE);
         results.clear();
         adapter.notifyDataSetChanged();
@@ -329,7 +329,7 @@ final class OnlineImageSearch {
                 adapter.notifyDataSetChanged();
                 status.setText(found.isEmpty()
                     ? "Sem resultados (verifique sua internet) ou toque em GOOGLE ↗."
-                    : found.size() + " fotos do Google Imagens! Toque em uma para usar.");
+                    : found.size() + " fotos encontradas! Toque em uma para usar.");
             });
         });
     }

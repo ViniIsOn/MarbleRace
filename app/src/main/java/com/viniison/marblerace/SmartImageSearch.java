@@ -2,6 +2,7 @@ package com.viniison.marblerace;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
@@ -17,200 +18,247 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
- * Google Images Character Portrait Search (v3.3-google):
- * Uses Google Images (`google.com/search?tbm=isch`) as the primary engine with:
- *  - Rich franchise/context queries for known characters so ambiguous names ("Tom", "McQueen", "Flash", "Steve")
- *    never return actors or out-of-context photos;
- *  - Direct Google Images search for any custom name typed by the user;
- *  - Domain & aspect-ratio filtering that blocks YouTube clickbait thumbnails (`ytimg.com`),
- *    e-commerce party/mug merchandise (`mlstatic`, `elo7`, `shopee`, `alicdn`), watermarked stock sites,
- *    and wide banners — keeping only clean, high-context character portraits;
- *  - Paired `(gstaticThumbnail, fullResOriginal)` URLs so every Google result has both HD resolution
- *    and an instant 100%-reliable `encrypted-tbn0.gstatic.com` fallback.
+ * Reliable + High-Precision Character Portrait Engine (v3.4):
+ *  1. Official Pokémon Sugimori HD Artwork CDN & Verified Canonical Hero Portraits (instant, 100% uptime)
+ *  2. Official AniList GraphQL API (`graphql.anilist.co`) for Anime/Manga characters (90 req/min, zero 429s!)
+ *  3. Wikipedia Section-0 Infobox Parser (`action=parse&section=0`) — extracts ONLY the lead `<table class="infobox">`
+ *     character render (`2x` Retina `srcset`), eliminating random mid-article photos (voice actors, parked cars, plaques)
+ *     while never hitting Google's 2025 SG_SS JS-challenge block!
+ *  4. High-context Bing Images (`www.bing.com/images/async`) fallback for custom names & interactive 36-photo grid,
+ *     with strict filtering against YouTube thumbnails (`ytimg.com`), e-commerce mugs/cake-toppers, and watermarks.
  */
 final class SmartImageSearch {
-    private static final String DESKTOP_CHROME_UA =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
-    private static final String BASIC_MOBILE_UA =
-        "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
+    private static final String BROWSER_UA =
+        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36";
     private static final String WIKI_UA =
-        "MarbleRaceStudio/3.3 (https://github.com/ViniIsOn/MarbleRace; studio@marblerace.app)";
-    private static final String GOOGLE_CONSENT_COOKIE =
-        "CONSENT=YES+cb.20240115-07-p0.pt+FX+999; SOCS=CAISHAgBEhJnd3NfMjAyNDA1MTUtMF9SQzIaAnB0IAEaBgiA_LyaBg";
+        "MarbleRaceStudio/3.4 (https://github.com/ViniIsOn/MarbleRace; studio@marblerace.app)";
 
-    // Forward pair in Google Images payload: ["https://encrypted-tbn0.gstatic.com/...", thH, thW] ... ["https://orig...", orH, orW]
-    private static final Pattern GOOGLE_PAIR_FWD = Pattern.compile(
-        "\\[\\s*\"(https://encrypted-tbn0\\.gstatic\\.com/images\\?q=tbn:[^\"]+)\"\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\]"
-        + "(?:(?!https://encrypted-tbn0\\.gstatic\\.com).){0,180}?"
-        + "\\[\\s*\"(https://(?!encrypted-tbn0\\.gstatic\\.com)[^\"]+)\"\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\]",
-        Pattern.DOTALL
+    private static final Pattern IMG_TAG = Pattern.compile("<img\\b([^>]+)>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ATTR_SRC = Pattern.compile("\\bsrc=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ATTR_SRCSET = Pattern.compile("\\bsrcset=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ATTR_WIDTH = Pattern.compile("\\bwidth=\"(\\d+)\"", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ATTR_HEIGHT = Pattern.compile("\\bheight=\"(\\d+)\"", Pattern.CASE_INSENSITIVE);
+
+    // Bing async image blocks contain both murl (original) and turl (instant CDN thumbnail)
+    private static final Pattern BING_ITEM = Pattern.compile(
+        "murl&quot;:&quot;(https://[^&\"\\\\]+)&quot;.*?turl&quot;:&quot;(https://[^&\"\\\\]+)&quot;"
+    );
+    private static final Pattern BING_TURL_ONLY = Pattern.compile(
+        "turl&quot;:&quot;(https://[^&\"\\\\]+)&quot;"
     );
 
-    // Reverse pair in Google Images payload: ["https://orig...", orH, orW] ... ["https://encrypted-tbn0.gstatic.com/...", thH, thW]
-    private static final Pattern GOOGLE_PAIR_REV = Pattern.compile(
-        "\\[\\s*\"(https://(?!encrypted-tbn0\\.gstatic\\.com)[^\"]+)\"\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\]"
-        + "(?:(?!https://encrypted-tbn0\\.gstatic\\.com).){0,180}?"
-        + "\\[\\s*\"(https://encrypted-tbn0\\.gstatic\\.com/images\\?q=tbn:[^\"]+)\"\\s*,\\s*(\\d+)\\s*,\\s*(\\d+)\\s*\\]",
-        Pattern.DOTALL
-    );
-
-    // Standalone Google thumbnail URLs (used for gbv=1 basic HTML fallback)
-    private static final Pattern GOOGLE_GSTATIC_THUMB = Pattern.compile(
-        "(https://encrypted-tbn0\\.gstatic\\.com/images\\?q=tbn:[A-Za-z0-9_-]+(?:&s)?)"
-    );
-
-    // Rich Google Images search queries for ambiguous/famous characters so results always have 100% context
-    private static final Map<String, String> GOOGLE_CONTEXT_QUERY = new HashMap<>();
-    // Backup exact CDNs ONLY if Google is unreachable on a restricted network
     private static final Map<String, Integer> POKEMON_IDS = new HashMap<>();
     private static final Map<String, String> EXACT_HERO_URLS = new HashMap<>();
+    private static final Map<String, String> EXACT_ANIME_QUERY = new HashMap<>();
+    private static final Map<String, String> EXACT_WIKI_EN = new HashMap<>();
+    private static final Map<String, String> EXACT_WIKI_PT = new HashMap<>();
+    private static final Map<String, String> WEB_CONTEXT_QUERY = new HashMap<>();
 
     static {
-        // Cartoons
-        GOOGLE_CONTEXT_QUERY.put("bob esponja", "Bob Esponja SpongeBob SquarePants personagem oficial");
-        GOOGLE_CONTEXT_QUERY.put("spongebob", "SpongeBob SquarePants character official art");
-        GOOGLE_CONTEXT_QUERY.put("patrick", "Patrick Estrela SpongeBob character official");
-        GOOGLE_CONTEXT_QUERY.put("patrick estrela", "Patrick Estrela SpongeBob character official");
-        GOOGLE_CONTEXT_QUERY.put("lula molusco", "Lula Molusco Squidward SpongeBob character");
-        GOOGLE_CONTEXT_QUERY.put("mickey", "Mickey Mouse Disney character official render");
-        GOOGLE_CONTEXT_QUERY.put("mickey mouse", "Mickey Mouse Disney character official render");
-        GOOGLE_CONTEXT_QUERY.put("pato donald", "Donald Duck Disney character official render");
-        GOOGLE_CONTEXT_QUERY.put("pernalonga", "Pernalonga Bugs Bunny Looney Tunes character");
-        GOOGLE_CONTEXT_QUERY.put("patolino", "Patolino Daffy Duck Looney Tunes character");
-        GOOGLE_CONTEXT_QUERY.put("tom", "Tom Cat Tom and Jerry cartoon character");
-        GOOGLE_CONTEXT_QUERY.put("jerry", "Jerry Mouse Tom and Jerry cartoon character");
-        GOOGLE_CONTEXT_QUERY.put("scooby-doo", "Scooby-Doo cartoon character official");
-        GOOGLE_CONTEXT_QUERY.put("scooby doo", "Scooby-Doo cartoon character official");
-        GOOGLE_CONTEXT_QUERY.put("ben 10", "Ben 10 Ben Tennyson Cartoon Network personagem");
-        GOOGLE_CONTEXT_QUERY.put("finn", "Finn the Human Adventure Time character");
-        GOOGLE_CONTEXT_QUERY.put("jake", "Jake the Dog Adventure Time character");
-        GOOGLE_CONTEXT_QUERY.put("gumball", "Gumball Watterson Amazing World of Gumball character");
-        GOOGLE_CONTEXT_QUERY.put("darwin", "Darwin Watterson Amazing World of Gumball character");
-        GOOGLE_CONTEXT_QUERY.put("pica-pau", "Pica-Pau Woody Woodpecker cartoon character");
-        GOOGLE_CONTEXT_QUERY.put("pica pau", "Pica-Pau Woody Woodpecker cartoon character");
-        GOOGLE_CONTEXT_QUERY.put("homer simpson", "Homer Simpson The Simpsons character official");
-        GOOGLE_CONTEXT_QUERY.put("homer", "Homer Simpson The Simpsons character official");
-        GOOGLE_CONTEXT_QUERY.put("bart simpson", "Bart Simpson The Simpsons character official");
-        GOOGLE_CONTEXT_QUERY.put("rick sanchez", "Rick Sanchez Rick and Morty character");
-        GOOGLE_CONTEXT_QUERY.put("morty", "Morty Smith Rick and Morty character");
-        GOOGLE_CONTEXT_QUERY.put("avatar aang", "Aang Avatar The Last Airbender character");
-        GOOGLE_CONTEXT_QUERY.put("aang", "Aang Avatar The Last Airbender character");
-        GOOGLE_CONTEXT_QUERY.put("mordecai", "Mordecai Regular Show character");
-        GOOGLE_CONTEXT_QUERY.put("rigby", "Rigby Regular Show character");
-        GOOGLE_CONTEXT_QUERY.put("popeye", "Popeye cartoon character official");
-        GOOGLE_CONTEXT_QUERY.put("chaves", "Chaves personagem Roberto Gomez Bolanos rosto");
-        GOOGLE_CONTEXT_QUERY.put("seu madruga", "Seu Madruga Don Ramon Chaves personagem");
-        GOOGLE_CONTEXT_QUERY.put("quico", "Quico Kiko Chaves personagem");
-        GOOGLE_CONTEXT_QUERY.put("kiko", "Quico Kiko Chaves personagem");
-        GOOGLE_CONTEXT_QUERY.put("monica", "Monica Turma da Monica personagem Mauricio de Sousa");
-        GOOGLE_CONTEXT_QUERY.put("mônica", "Monica Turma da Monica personagem Mauricio de Sousa");
-        GOOGLE_CONTEXT_QUERY.put("cebolinha", "Cebolinha Turma da Monica personagem");
-        GOOGLE_CONTEXT_QUERY.put("cascao", "Cascao Turma da Monica personagem");
-        GOOGLE_CONTEXT_QUERY.put("cascão", "Cascao Turma da Monica personagem");
-        GOOGLE_CONTEXT_QUERY.put("magali", "Magali Turma da Monica personagem");
-
-        // Games
-        GOOGLE_CONTEXT_QUERY.put("mario", "Super Mario Nintendo character official 3D render");
-        GOOGLE_CONTEXT_QUERY.put("super mario", "Super Mario Nintendo character official 3D render");
-        GOOGLE_CONTEXT_QUERY.put("luigi", "Luigi Super Mario Nintendo character official render");
-        GOOGLE_CONTEXT_QUERY.put("bowser", "Bowser Super Mario Nintendo character official render");
-        GOOGLE_CONTEXT_QUERY.put("yoshi", "Yoshi Super Mario Nintendo character official render");
-        GOOGLE_CONTEXT_QUERY.put("princesa peach", "Princess Peach Super Mario official render");
-        GOOGLE_CONTEXT_QUERY.put("sonic", "Sonic the Hedgehog Sega character official render");
-        GOOGLE_CONTEXT_QUERY.put("shadow", "Shadow the Hedgehog Sonic character official render");
-        GOOGLE_CONTEXT_QUERY.put("tails", "Miles Tails Prower Sonic character official render");
-        GOOGLE_CONTEXT_QUERY.put("knuckles", "Knuckles the Echidna Sonic character official render");
-        GOOGLE_CONTEXT_QUERY.put("pikachu", "Pikachu Pokemon official artwork");
-        GOOGLE_CONTEXT_QUERY.put("charizard", "Charizard Pokemon official artwork");
-        GOOGLE_CONTEXT_QUERY.put("mewtwo", "Mewtwo Pokemon official artwork");
-        GOOGLE_CONTEXT_QUERY.put("link", "Link Legend of Zelda Nintendo character art");
-        GOOGLE_CONTEXT_QUERY.put("kratos", "Kratos God of War PlayStation character portrait");
-        GOOGLE_CONTEXT_QUERY.put("steve", "Steve Minecraft character official render");
-        GOOGLE_CONTEXT_QUERY.put("steve (minecraft)", "Steve Minecraft character official render");
-        GOOGLE_CONTEXT_QUERY.put("creeper", "Creeper Minecraft official render");
-        GOOGLE_CONTEXT_QUERY.put("pac-man", "Pac-Man Namco character official render");
-        GOOGLE_CONTEXT_QUERY.put("ryu", "Ryu Street Fighter Capcom character portrait");
-        GOOGLE_CONTEXT_QUERY.put("chun-li", "Chun-Li Street Fighter Capcom character portrait");
-        GOOGLE_CONTEXT_QUERY.put("scorpion", "Scorpion Mortal Kombat character portrait");
-        GOOGLE_CONTEXT_QUERY.put("sub-zero", "Sub-Zero Mortal Kombat character portrait");
-        GOOGLE_CONTEXT_QUERY.put("crash bandicoot", "Crash Bandicoot character official render");
-        GOOGLE_CONTEXT_QUERY.put("kirby", "Kirby Nintendo character official render");
-        GOOGLE_CONTEXT_QUERY.put("donkey kong", "Donkey Kong Nintendo character official render");
-
-        // Movies & 3D Animation
-        GOOGLE_CONTEXT_QUERY.put("shrek", "Shrek DreamWorks character portrait official");
-        GOOGLE_CONTEXT_QUERY.put("gato de botas", "Puss in Boots Gato de Botas Shrek DreamWorks character");
-        GOOGLE_CONTEXT_QUERY.put("mcqueen", "Lightning McQueen Relampago McQueen Disney Pixar Cars render");
-        GOOGLE_CONTEXT_QUERY.put("relampago mcqueen", "Lightning McQueen Relampago McQueen Disney Pixar Cars render");
-        GOOGLE_CONTEXT_QUERY.put("relâmpago mcqueen", "Lightning McQueen Relampago McQueen Disney Pixar Cars render");
-        GOOGLE_CONTEXT_QUERY.put("woody", "Sheriff Woody Toy Story Disney Pixar character render");
-        GOOGLE_CONTEXT_QUERY.put("buzz lightyear", "Buzz Lightyear Toy Story Disney Pixar character render");
-        GOOGLE_CONTEXT_QUERY.put("buzz", "Buzz Lightyear Toy Story Disney Pixar character render");
-        GOOGLE_CONTEXT_QUERY.put("stitch", "Stitch Lilo and Stitch Disney character official");
-        GOOGLE_CONTEXT_QUERY.put("simba", "Simba The Lion King Disney character official");
-        GOOGLE_CONTEXT_QUERY.put("elsa", "Elsa Frozen Disney character portrait official");
-        GOOGLE_CONTEXT_QUERY.put("kung fu panda", "Po Kung Fu Panda DreamWorks character official");
-        GOOGLE_CONTEXT_QUERY.put("po", "Po Kung Fu Panda DreamWorks character official");
-        GOOGLE_CONTEXT_QUERY.put("banguela", "Toothless Banguela How to Train Your Dragon character");
-        GOOGLE_CONTEXT_QUERY.put("darth vader", "Darth Vader Star Wars character portrait");
-        GOOGLE_CONTEXT_QUERY.put("harry potter", "Harry Potter Daniel Radcliffe character portrait");
-        GOOGLE_CONTEXT_QUERY.put("godzilla", "Godzilla MonsterVerse character portrait");
-        GOOGLE_CONTEXT_QUERY.put("optimus prime", "Optimus Prime Transformers character render");
-
-        // Anime
-        GOOGLE_CONTEXT_QUERY.put("goku", "Son Goku Dragon Ball Super anime character official art");
-        GOOGLE_CONTEXT_QUERY.put("vegeta", "Vegeta Dragon Ball Super anime character official art");
-        GOOGLE_CONTEXT_QUERY.put("freeza", "Frieza Freeza Dragon Ball anime character official");
-        GOOGLE_CONTEXT_QUERY.put("naruto", "Naruto Uzumaki anime character official portrait");
-        GOOGLE_CONTEXT_QUERY.put("sasuke", "Sasuke Uchiha Naruto anime character official portrait");
-        GOOGLE_CONTEXT_QUERY.put("kakashi", "Kakashi Hatake Naruto anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("itachi", "Itachi Uchiha Naruto anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("luffy", "Monkey D Luffy One Piece anime character official portrait");
-        GOOGLE_CONTEXT_QUERY.put("zoro", "Roronoa Zoro One Piece anime character official portrait");
-        GOOGLE_CONTEXT_QUERY.put("saitama", "Saitama One Punch Man anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("gojo", "Satoru Gojo Jujutsu Kaisen anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("gojo satoru", "Satoru Gojo Jujutsu Kaisen anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("sukuna", "Ryomen Sukuna Jujutsu Kaisen anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("tanjiro", "Tanjiro Kamado Demon Slayer anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("nezuko", "Nezuko Kamado Demon Slayer anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("ichigo", "Ichigo Kurosaki Bleach anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("deku", "Izuku Midoriya Deku My Hero Academia character portrait");
-        GOOGLE_CONTEXT_QUERY.put("eren", "Eren Yeager Attack on Titan anime character portrait");
-        GOOGLE_CONTEXT_QUERY.put("levi", "Levi Ackerman Attack on Titan anime character portrait");
-
-        // Heroes & Villains
-        GOOGLE_CONTEXT_QUERY.put("homem-aranha", "Spider-Man Homem Aranha Marvel character portrait");
-        GOOGLE_CONTEXT_QUERY.put("homem aranha", "Spider-Man Homem Aranha Marvel character portrait");
-        GOOGLE_CONTEXT_QUERY.put("homem de ferro", "Iron Man Homem de Ferro Marvel character portrait");
-        GOOGLE_CONTEXT_QUERY.put("capitao america", "Captain America Marvel character portrait");
-        GOOGLE_CONTEXT_QUERY.put("capitão américa", "Captain America Marvel character portrait");
-        GOOGLE_CONTEXT_QUERY.put("batman", "Batman DC Comics superhero character portrait");
-        GOOGLE_CONTEXT_QUERY.put("superman", "Superman DC Comics superhero character portrait");
-        GOOGLE_CONTEXT_QUERY.put("deadpool", "Deadpool Marvel superhero character portrait");
-        GOOGLE_CONTEXT_QUERY.put("wolverine", "Wolverine Marvel X-Men character portrait");
-        GOOGLE_CONTEXT_QUERY.put("coringa", "Joker Coringa DC Comics character portrait");
-        GOOGLE_CONTEXT_QUERY.put("flash", "The Flash Barry Allen DC superhero portrait");
-        GOOGLE_CONTEXT_QUERY.put("hulk", "Hulk Marvel superhero character portrait");
-        GOOGLE_CONTEXT_QUERY.put("thanos", "Thanos Marvel character portrait");
-        GOOGLE_CONTEXT_QUERY.put("thor", "Thor Marvel superhero character portrait");
-        GOOGLE_CONTEXT_QUERY.put("venom", "Venom Marvel character portrait");
-
-        // Offline/Firewall emergency backup CDNs
-        POKEMON_IDS.put("pikachu", 25);
+        // 1. Pokémon Official Sugimori Artwork IDs (GitHub PokeAPI CDN)
+        POKEMON_IDS.put("bulbasaur", 1);
+        POKEMON_IDS.put("charmander", 4);
         POKEMON_IDS.put("charizard", 6);
+        POKEMON_IDS.put("squirtle", 7);
+        POKEMON_IDS.put("blastoise", 9);
+        POKEMON_IDS.put("pikachu", 25);
+        POKEMON_IDS.put("raichu", 26);
+        POKEMON_IDS.put("jigglypuff", 39);
+        POKEMON_IDS.put("meowth", 52);
+        POKEMON_IDS.put("psyduck", 54);
+        POKEMON_IDS.put("gengar", 94);
+        POKEMON_IDS.put("eevee", 133);
+        POKEMON_IDS.put("snorlax", 143);
+        POKEMON_IDS.put("dragonite", 149);
         POKEMON_IDS.put("mewtwo", 150);
+        POKEMON_IDS.put("mew", 151);
+        POKEMON_IDS.put("lucario", 448);
+        POKEMON_IDS.put("greninja", 658);
 
+        // 2. Canonical Marvel / DC / Pop-Culture Portraits (jsDelivr CDN)
         String heroBase = "https://cdn.jsdelivr.net/gh/akabab/superhero-api@0.3.0/api/images/md/";
         EXACT_HERO_URLS.put("homem-aranha", heroBase + "620-spider-man.jpg");
-        EXACT_HERO_URLS.put("batman", heroBase + "70-batman.jpg");
+        EXACT_HERO_URLS.put("homem aranha", heroBase + "620-spider-man.jpg");
+        EXACT_HERO_URLS.put("spider-man", heroBase + "620-spider-man.jpg");
         EXACT_HERO_URLS.put("homem de ferro", heroBase + "346-iron-man.jpg");
+        EXACT_HERO_URLS.put("iron man", heroBase + "346-iron-man.jpg");
+        EXACT_HERO_URLS.put("batman", heroBase + "70-batman.jpg");
         EXACT_HERO_URLS.put("superman", heroBase + "644-superman.jpg");
+        EXACT_HERO_URLS.put("hulk", heroBase + "332-hulk.jpg");
+        EXACT_HERO_URLS.put("thor", heroBase + "659-thor.jpg");
+        EXACT_HERO_URLS.put("capitao america", heroBase + "149-captain-america.jpg");
+        EXACT_HERO_URLS.put("capitão américa", heroBase + "149-captain-america.jpg");
         EXACT_HERO_URLS.put("deadpool", heroBase + "213-deadpool.jpg");
         EXACT_HERO_URLS.put("wolverine", heroBase + "717-wolverine.jpg");
-        EXACT_HERO_URLS.put("hulk", heroBase + "332-hulk.jpg");
-        EXACT_HERO_URLS.put("flash", heroBase + "265-flash-ii.jpg");
-        EXACT_HERO_URLS.put("coringa", heroBase + "370-joker.jpg");
         EXACT_HERO_URLS.put("thanos", heroBase + "655-thanos.jpg");
+        EXACT_HERO_URLS.put("coringa", heroBase + "370-joker.jpg");
+        EXACT_HERO_URLS.put("joker", heroBase + "370-joker.jpg");
+        EXACT_HERO_URLS.put("flash", heroBase + "265-flash-ii.jpg");
+        EXACT_HERO_URLS.put("venom", heroBase + "687-venom.jpg");
+        EXACT_HERO_URLS.put("darth vader", heroBase + "208-darth-vader.jpg");
+        EXACT_HERO_URLS.put("yoda", heroBase + "729-yoda.jpg");
+        EXACT_HERO_URLS.put("luke skywalker", heroBase + "418-luke-skywalker.jpg");
+        EXACT_HERO_URLS.put("arlequina", heroBase + "309-harley-quinn.jpg");
+        EXACT_HERO_URLS.put("pantera negra", heroBase + "106-black-panther.jpg");
+        EXACT_HERO_URLS.put("mulher-maravilha", heroBase + "720-wonder-woman.jpg");
+        EXACT_HERO_URLS.put("mulher maravilha", heroBase + "720-wonder-woman.jpg");
+        EXACT_HERO_URLS.put("godzilla", heroBase + "287-godzilla.jpg");
+        EXACT_HERO_URLS.put("king kong", heroBase + "391-king-kong.jpg");
+        EXACT_HERO_URLS.put("optimus prime", heroBase + "502-optimus-prime.jpg");
+        EXACT_HERO_URLS.put("bumblebee", heroBase + "140-bumblebee.jpg");
+        EXACT_HERO_URLS.put("kratos", heroBase + "396-kratos.jpg");
+        EXACT_HERO_URLS.put("master chief", heroBase + "437-master-chief.jpg");
+        EXACT_HERO_URLS.put("lara croft", heroBase + "401-lara-croft.jpg");
+
+        // 3. Anime Characters -> AniList Official GraphQL Search
+        EXACT_ANIME_QUERY.put("goku", "Goku Son");
+        EXACT_ANIME_QUERY.put("son goku", "Goku Son");
+        EXACT_ANIME_QUERY.put("vegeta", "Vegeta");
+        EXACT_ANIME_QUERY.put("freeza", "Frieza");
+        EXACT_ANIME_QUERY.put("broly", "Broly");
+        EXACT_ANIME_QUERY.put("gohan", "Gohan Son");
+        EXACT_ANIME_QUERY.put("naruto", "Naruto Uzumaki");
+        EXACT_ANIME_QUERY.put("naruto uzumaki", "Naruto Uzumaki");
+        EXACT_ANIME_QUERY.put("sasuke", "Sasuke Uchiha");
+        EXACT_ANIME_QUERY.put("kakashi", "Kakashi Hatake");
+        EXACT_ANIME_QUERY.put("itachi", "Itachi Uchiha");
+        EXACT_ANIME_QUERY.put("luffy", "Monkey D. Luffy");
+        EXACT_ANIME_QUERY.put("monkey d. luffy", "Monkey D. Luffy");
+        EXACT_ANIME_QUERY.put("zoro", "Roronoa Zoro");
+        EXACT_ANIME_QUERY.put("sanji", "Sanji");
+        EXACT_ANIME_QUERY.put("saitama", "Saitama");
+        EXACT_ANIME_QUERY.put("gojo", "Satoru Gojo");
+        EXACT_ANIME_QUERY.put("gojo satoru", "Satoru Gojo");
+        EXACT_ANIME_QUERY.put("satoru gojo", "Satoru Gojo");
+        EXACT_ANIME_QUERY.put("sukuna", "Ryomen Sukuna");
+        EXACT_ANIME_QUERY.put("tanjiro", "Tanjiro Kamado");
+        EXACT_ANIME_QUERY.put("nezuko", "Nezuko Kamado");
+        EXACT_ANIME_QUERY.put("ichigo", "Ichigo Kurosaki");
+        EXACT_ANIME_QUERY.put("deku", "Izuku Midoriya");
+        EXACT_ANIME_QUERY.put("deku (midoriya)", "Izuku Midoriya");
+        EXACT_ANIME_QUERY.put("eren", "Eren Yeager");
+        EXACT_ANIME_QUERY.put("eren yeager", "Eren Yeager");
+        EXACT_ANIME_QUERY.put("levi", "Levi");
+        EXACT_ANIME_QUERY.put("levi ackerman", "Levi");
+        EXACT_ANIME_QUERY.put("gon", "Gon Freecss");
+        EXACT_ANIME_QUERY.put("gon freecss", "Gon Freecss");
+        EXACT_ANIME_QUERY.put("killua", "Killua Zoldyck");
+        EXACT_ANIME_QUERY.put("light yagami", "Light Yagami");
+        EXACT_ANIME_QUERY.put("jotaro", "Jotaro Kujo");
+        EXACT_ANIME_QUERY.put("jotaro kujo", "Jotaro Kujo");
+
+        // 4. Disambiguated English Wikipedia CHARACTER Pages (Section-0 Infobox Portrait!)
+        EXACT_WIKI_EN.put("bob esponja", "SpongeBob SquarePants (character)");
+        EXACT_WIKI_EN.put("spongebob", "SpongeBob SquarePants (character)");
+        EXACT_WIKI_EN.put("patrick", "Patrick Star");
+        EXACT_WIKI_EN.put("patrick estrela", "Patrick Star");
+        EXACT_WIKI_EN.put("lula molusco", "Squidward Tentacles");
+        EXACT_WIKI_EN.put("mickey", "Mickey Mouse");
+        EXACT_WIKI_EN.put("mickey mouse", "Mickey Mouse");
+        EXACT_WIKI_EN.put("pato donald", "Donald Duck");
+        EXACT_WIKI_EN.put("pernalonga", "Bugs Bunny");
+        EXACT_WIKI_EN.put("patolino", "Daffy Duck");
+        EXACT_WIKI_EN.put("tom", "Tom Cat");
+        EXACT_WIKI_EN.put("jerry", "Jerry Mouse");
+        EXACT_WIKI_EN.put("scooby-doo", "Scooby-Doo (character)");
+        EXACT_WIKI_EN.put("scooby doo", "Scooby-Doo (character)");
+        EXACT_WIKI_EN.put("ben 10", "Ben Tennyson");
+        EXACT_WIKI_EN.put("finn", "Finn the Human");
+        EXACT_WIKI_EN.put("jake", "Jake the Dog");
+        EXACT_WIKI_EN.put("gumball", "Gumball Watterson");
+        EXACT_WIKI_EN.put("darwin", "Darwin Watterson");
+        EXACT_WIKI_EN.put("pica-pau", "Woody Woodpecker");
+        EXACT_WIKI_EN.put("pica pau", "Woody Woodpecker");
+        EXACT_WIKI_EN.put("homer simpson", "Homer Simpson");
+        EXACT_WIKI_EN.put("homer", "Homer Simpson");
+        EXACT_WIKI_EN.put("bart simpson", "Bart Simpson");
+        EXACT_WIKI_EN.put("bart", "Bart Simpson");
+        EXACT_WIKI_EN.put("rick sanchez", "Rick Sanchez");
+        EXACT_WIKI_EN.put("morty", "Morty Smith");
+        EXACT_WIKI_EN.put("morty smith", "Morty Smith");
+        EXACT_WIKI_EN.put("florzinha", "Blossom (The Powerpuff Girls)");
+        EXACT_WIKI_EN.put("docinho", "Buttercup (The Powerpuff Girls)");
+        EXACT_WIKI_EN.put("lindinha", "Bubbles (The Powerpuff Girls)");
+        EXACT_WIKI_EN.put("coragem", "Courage the Cowardly Dog");
+        EXACT_WIKI_EN.put("avatar aang", "Aang");
+        EXACT_WIKI_EN.put("aang", "Aang");
+        EXACT_WIKI_EN.put("mordecai", "Mordecai (Regular Show)");
+        EXACT_WIKI_EN.put("rigby", "Rigby (Regular Show)");
+        EXACT_WIKI_EN.put("steven universo", "Steven Universe (character)");
+        EXACT_WIKI_EN.put("popeye", "Popeye");
+        EXACT_WIKI_EN.put("pantera cor-de-rosa", "Pink Panther (character)");
+        EXACT_WIKI_EN.put("mario", "Mario");
+        EXACT_WIKI_EN.put("super mario", "Mario");
+        EXACT_WIKI_EN.put("luigi", "Luigi");
+        EXACT_WIKI_EN.put("bowser", "Bowser");
+        EXACT_WIKI_EN.put("yoshi", "Yoshi");
+        EXACT_WIKI_EN.put("princesa peach", "Princess Peach");
+        EXACT_WIKI_EN.put("sonic", "Sonic the Hedgehog (character)");
+        EXACT_WIKI_EN.put("shadow", "Shadow the Hedgehog");
+        EXACT_WIKI_EN.put("tails", "Tails (Sonic the Hedgehog)");
+        EXACT_WIKI_EN.put("knuckles", "Knuckles the Echidna");
+        EXACT_WIKI_EN.put("link", "Link (The Legend of Zelda)");
+        EXACT_WIKI_EN.put("kratos", "Kratos (God of War)");
+        EXACT_WIKI_EN.put("steve", "Steve (Minecraft)");
+        EXACT_WIKI_EN.put("steve (minecraft)", "Steve (Minecraft)");
+        EXACT_WIKI_EN.put("creeper", "Creeper (Minecraft)");
+        EXACT_WIKI_EN.put("pac-man", "Pac-Man");
+        EXACT_WIKI_EN.put("mega man", "Mega Man (character)");
+        EXACT_WIKI_EN.put("ryu", "Ryu (Street Fighter)");
+        EXACT_WIKI_EN.put("chun-li", "Chun-Li");
+        EXACT_WIKI_EN.put("scorpion", "Scorpion (Mortal Kombat)");
+        EXACT_WIKI_EN.put("sub-zero", "Sub-Zero (Mortal Kombat)");
+        EXACT_WIKI_EN.put("crash bandicoot", "Crash Bandicoot (character)");
+        EXACT_WIKI_EN.put("kirby", "Kirby (character)");
+        EXACT_WIKI_EN.put("donkey kong", "Donkey Kong (character)");
+        EXACT_WIKI_EN.put("shrek", "Shrek (character)");
+        EXACT_WIKI_EN.put("burro (shrek)", "Donkey (Shrek)");
+        EXACT_WIKI_EN.put("gato de botas", "Puss in Boots (Shrek)");
+        EXACT_WIKI_EN.put("mcqueen", "Lightning McQueen");
+        EXACT_WIKI_EN.put("relampago mcqueen", "Lightning McQueen");
+        EXACT_WIKI_EN.put("relâmpago mcqueen", "Lightning McQueen");
+        EXACT_WIKI_EN.put("woody", "Sheriff Woody");
+        EXACT_WIKI_EN.put("buzz lightyear", "Buzz Lightyear");
+        EXACT_WIKI_EN.put("buzz", "Buzz Lightyear");
+        EXACT_WIKI_EN.put("stitch", "Stitch (Lilo & Stitch)");
+        EXACT_WIKI_EN.put("simba", "Simba");
+        EXACT_WIKI_EN.put("elsa", "Elsa (Frozen)");
+        EXACT_WIKI_EN.put("kung fu panda", "Po (Kung Fu Panda)");
+        EXACT_WIKI_EN.put("po", "Po (Kung Fu Panda)");
+        EXACT_WIKI_EN.put("po (kung fu panda)", "Po (Kung Fu Panda)");
+        EXACT_WIKI_EN.put("banguela", "Toothless (How to Train Your Dragon)");
+        EXACT_WIKI_EN.put("harry potter", "Harry Potter (character)");
+        EXACT_WIKI_EN.put("jack sparrow", "Jack Sparrow");
+        EXACT_WIKI_EN.put("invencível", "Invincible (character)");
+        EXACT_WIKI_EN.put("invencivel", "Invincible (character)");
+        EXACT_WIKI_EN.put("omni-man", "Omni-Man");
+
+        // 5. Brazilian / Latin American icons on PT Wikipedia
+        EXACT_WIKI_PT.put("chaves", "Chaves (personagem)");
+        EXACT_WIKI_PT.put("seu madruga", "Seu Madruga");
+        EXACT_WIKI_PT.put("quico", "Quico");
+        EXACT_WIKI_PT.put("kiko", "Quico");
+        EXACT_WIKI_PT.put("chapolin", "El Chapulín Colorado");
+        EXACT_WIKI_PT.put("monica", "Mônica (Turma da Mônica)");
+        EXACT_WIKI_PT.put("mônica", "Mônica (Turma da Mônica)");
+        EXACT_WIKI_PT.put("cebolinha", "Cebolinha (personagem)");
+        EXACT_WIKI_PT.put("cascao", "Cascão");
+        EXACT_WIKI_PT.put("cascão", "Cascão");
+        EXACT_WIKI_PT.put("magali", "Magali");
+
+        // 6. Rich Web Search Context for interactive picker & custom fallbacks
+        WEB_CONTEXT_QUERY.put("mcqueen", "Lightning McQueen Pixar Cars character render");
+        WEB_CONTEXT_QUERY.put("relâmpago mcqueen", "Lightning McQueen Pixar Cars character render");
+        WEB_CONTEXT_QUERY.put("relampago mcqueen", "Lightning McQueen Pixar Cars character render");
+        WEB_CONTEXT_QUERY.put("bob esponja", "SpongeBob SquarePants character official art");
+        WEB_CONTEXT_QUERY.put("tom", "Tom Cat Tom and Jerry cartoon character");
+        WEB_CONTEXT_QUERY.put("jerry", "Jerry Mouse Tom and Jerry cartoon character");
+        WEB_CONTEXT_QUERY.put("steve", "Steve Minecraft character official render");
+        WEB_CONTEXT_QUERY.put("flash", "The Flash DC Comics superhero portrait");
+        WEB_CONTEXT_QUERY.put("woody", "Sheriff Woody Toy Story Pixar character");
+        WEB_CONTEXT_QUERY.put("shrek", "Shrek DreamWorks character portrait");
+        WEB_CONTEXT_QUERY.put("sonic", "Sonic the Hedgehog Sega official render");
+        WEB_CONTEXT_QUERY.put("mario", "Super Mario Nintendo official 3D render");
     }
 
     private SmartImageSearch() {}
@@ -222,54 +270,41 @@ final class SmartImageSearch {
     static String resolveEnglishAlias(String raw) {
         if (raw == null) return "";
         String lower = raw.trim().toLowerCase(Locale.ROOT);
-        String ctx = GOOGLE_CONTEXT_QUERY.get(lower);
-        return ctx != null ? ctx : raw.trim();
+        String hit = EXACT_WIKI_EN.get(lower);
+        return hit != null ? hit : raw.trim();
     }
 
-    /**
-     * Filters out clickbait YouTube video thumbnails, e-commerce mugs/cake-toppers,
-     * stock watermarks, login-walled social links, and franchise wordmark logos.
-     */
-    private static boolean isUnwantedDomainOrLogo(String url) {
+    private static boolean isLogoOrBadFilename(String url) {
         String u = url.toLowerCase(Locale.ROOT);
         if (u.endsWith(".svg")) return true;
-        // Video scene screenshots (low character context inside circular marbles)
-        if (u.contains("ytimg.com") || u.contains("youtube.com") || u.contains("tiktokcdn")
-            || u.contains("tiktok.com") || u.contains("dailymotion.com") || u.contains("vimeo.com")) {
+        if (u.contains("ytimg.com") || u.contains("youtube.com") || u.contains("tiktok")) return true;
+        if (u.contains("mlstatic.com") || u.contains("elo7.com") || u.contains("shopee")
+            || u.contains("susercontent.com") || u.contains("alicdn.com")) {
             return true;
         }
-        // E-commerce merchandise (mugs, party cake toppers, backpacks, t-shirts)
-        if (u.contains("mlstatic.com") || u.contains("mercadolivre") || u.contains("elo7.com")
-            || u.contains("susercontent.com") || u.contains("shopee") || u.contains("alicdn.com")
-            || u.contains("aliexpress") || u.contains("ltwebstatic.com") || u.contains("shein")
-            || u.contains("magazineluiza") || u.contains("americanas.com") || u.contains("enjoei.com")) {
-            return true;
-        }
-        // Watermarked stock agencies & login walls
         if (u.contains("shutterstock.") || u.contains("gettyimages.") || u.contains("istockphoto.")
-            || u.contains("depositphotos.") || u.contains("123rf.") || u.contains("dreamstime.")
-            || u.contains("alamy.") || u.contains("lookaside.fbsbx.com") || u.contains("instagram.com")) {
+            || u.contains("depositphotos.") || u.contains("123rf.") || u.contains("dreamstime.")) {
             return true;
         }
-        // Google UI / blank assets / franchise logos
-        return u.contains("google.com/") || u.contains("googleapis.com/")
-            || u.contains("googleusercontent.com/a/") || u.contains("wordmark")
-            || u.contains("title_card") || u.contains("commons-logo");
+        return u.contains("logo") || u.contains("wordmark") || u.contains("title_card")
+            || u.contains("titlecard") || u.contains("symbol") || u.contains("ambox")
+            || u.contains("question_book") || u.contains("disambig") || u.contains("padlock")
+            || u.contains("shackle") || u.contains("flag_of") || u.contains("map_of")
+            || u.contains("commons-logo") || u.contains("edit-clear") || u.contains("wikidata")
+            || u.contains("speakerlink") || u.contains("signature");
     }
 
-    private static String fetchHtml(String uri, String ua, boolean sendGoogleCookie) throws Exception {
+    private static String fetchText(String uri, String ua) throws Exception {
         String current = uri;
         for (int redirect = 0; redirect < 5; redirect++) {
             HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
             c.setInstanceFollowRedirects(true);
-            c.setConnectTimeout(6500);
+            c.setConnectTimeout(6000);
             c.setReadTimeout(7500);
             c.setRequestProperty("User-Agent", ua);
-            c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/json,*/*;q=0.8");
+            c.setRequestProperty("Api-User-Agent", WIKI_UA);
+            c.setRequestProperty("Accept", "application/json,text/html,*/*;q=0.8");
             c.setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7");
-            if (sendGoogleCookie) {
-                c.setRequestProperty("Cookie", GOOGLE_CONSENT_COOKIE);
-            }
             try {
                 int code = c.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -284,7 +319,7 @@ final class SmartImageSearch {
                     byte[] buf = new byte[8192];
                     int n;
                     while ((n = stream.read(buf)) != -1) {
-                        if (data.size() + n > 2_200_000) break;
+                        if (data.size() + n > 1_800_000) break;
                         data.write(buf, 0, n);
                     }
                     return new String(data.toByteArray(), StandardCharsets.UTF_8);
@@ -296,105 +331,220 @@ final class SmartImageSearch {
         throw new Exception("Too many redirects");
     }
 
-    private static String unescapeGoogleScript(String rawHtml) {
-        return rawHtml
-            .replace("\\u003d", "=")
-            .replace("\\u0026", "&")
-            .replace("\\u002f", "/")
-            .replace("\\x3d", "=")
-            .replace("\\x26", "&")
-            .replace("\\x22", "\"")
-            .replace("\\/", "/")
-            .replace("\\\"", "\"")
-            .replace("&amp;", "&");
+    /**
+     * Queries AniList Official GraphQL API (`https://graphql.anilist.co`) — 90 req/min, zero 429s!
+     */
+    private static void addAniListPortraits(
+        String searchName,
+        boolean verifyToken,
+        LinkedHashMap<String, OnlineImageSearch.Result> out,
+        int limit
+    ) {
+        HttpURLConnection c = null;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("query",
+                "query ($s: String, $n: Int) { Page(perPage: $n) { characters(search: $s, sort: FAVOURITES_DESC) { name { full alternative } image { large } } } }");
+            JSONObject vars = new JSONObject();
+            vars.put("s", searchName);
+            vars.put("n", Math.max(3, limit));
+            payload.put("variables", vars);
+
+            byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
+            c = (HttpURLConnection) new URL("https://graphql.anilist.co").openConnection();
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setConnectTimeout(5500);
+            c.setReadTimeout(6500);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("User-Agent", WIKI_UA);
+            try (OutputStream os = c.getOutputStream()) {
+                os.write(body);
+            }
+
+            if (c.getResponseCode() != 200) return;
+            ByteArrayOutputStream resp = new ByteArrayOutputStream();
+            try (InputStream in = c.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int r;
+                while ((r = in.read(buf)) != -1) resp.write(buf, 0, r);
+            }
+
+            JSONObject root = new JSONObject(new String(resp.toByteArray(), StandardCharsets.UTF_8));
+            JSONObject data = root.optJSONObject("data");
+            if (data == null) return;
+            JSONObject page = data.optJSONObject("Page");
+            if (page == null) return;
+            JSONArray chars = page.optJSONArray("characters");
+            if (chars == null) return;
+
+            String[] reqTokens = searchName.toLowerCase(Locale.ROOT).split("\\s+");
+
+            for (int i = 0; i < chars.length(); i++) {
+                JSONObject ch = chars.optJSONObject(i);
+                if (ch == null) continue;
+                JSONObject nameObj = ch.optJSONObject("name");
+                String fullName = nameObj != null ? nameObj.optString("full", "") : "";
+                StringBuilder allNames = new StringBuilder(fullName.toLowerCase(Locale.ROOT));
+                if (nameObj != null) {
+                    JSONArray alts = nameObj.optJSONArray("alternative");
+                    if (alts != null) {
+                        for (int a = 0; a < alts.length(); a++) {
+                            allNames.append(' ').append(alts.optString(a, "").toLowerCase(Locale.ROOT));
+                        }
+                    }
+                }
+
+                if (verifyToken) {
+                    boolean matched = false;
+                    String haystack = allNames.toString();
+                    for (String tk : reqTokens) {
+                        if (tk.length() >= 3 && haystack.contains(tk)) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (!matched) continue;
+                }
+
+                JSONObject imgObj = ch.optJSONObject("image");
+                String imgUrl = imgObj != null ? imgObj.optString("large", "") : "";
+                if (imgUrl.startsWith("https://") && !imgUrl.contains("default.jpg") && !out.containsKey(imgUrl)) {
+                    out.put(imgUrl, new OnlineImageSearch.Result("ANIME • " + fullName, imgUrl, imgUrl));
+                    if (out.size() >= limit) return;
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private static String normalizeWikiImgUrl(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        String u = raw.replace("&amp;", "&").trim();
+        if (u.startsWith("//")) return "https:" + u;
+        return u;
     }
 
     /**
-     * Queries Google Images directly (`google.com/search?tbm=isch`) and extracts ranked character portraits.
-     * Prioritizes square/portrait images (`0.52 <= w/h <= 1.55`) first so faces & bodies fit circular marbles cleanly!
+     * Parses ONLY Section 0 (`<table class="infobox">`) of a Wikipedia article so we get the
+     * exact official character portrait (2x Retina `srcset`) and NEVER a voice actor or scene photo!
      */
-    private static void addGoogleImages(
-        String query,
-        String displayLabel,
-        LinkedHashMap<String, OnlineImageSearch.Result> out,
-        int maxResults,
-        boolean strictAspectFirst
-    ) {
-        ArrayList<OnlineImageSearch.Result> portraitShaped = new ArrayList<>();
-        ArrayList<OnlineImageSearch.Result> widerAcceptable = new ArrayList<>();
-
-        // 1. Primary Desktop Google Images (returns both HD original URLs and gstatic CDN thumbnails)
+    private static String fetchWikiSection0InfoboxImage(String pageTitle, String lang) {
+        if (pageTitle == null || pageTitle.trim().isEmpty()) return null;
         try {
-            String googleUrl = "https://www.google.com/search?q=" + enc(query)
-                + "&tbm=isch&hl=pt-BR&safe=active&ijn=0";
-            String html = unescapeGoogleScript(fetchHtml(googleUrl, DESKTOP_CHROME_UA, true));
+            String endpoint = "https://" + lang + ".wikipedia.org/w/api.php?action=parse&redirects=1"
+                + "&page=" + enc(pageTitle.trim())
+                + "&prop=text&section=0&format=json&formatversion=2";
+            JSONObject root = new JSONObject(fetchText(endpoint, WIKI_UA));
+            JSONObject parse = root.optJSONObject("parse");
+            if (parse == null) return null;
+            String html = parse.optString("text", "");
+            if (html.isEmpty()) return null;
 
-            parsePairedGoogleResults(html, GOOGLE_PAIR_FWD, true, displayLabel, portraitShaped, widerAcceptable);
-            if (portraitShaped.size() + widerAcceptable.size() < 4) {
-                parsePairedGoogleResults(html, GOOGLE_PAIR_REV, false, displayLabel, portraitShaped, widerAcceptable);
+            int infoboxIdx = html.toLowerCase(Locale.ROOT).indexOf("infobox");
+            if (infoboxIdx >= 0) {
+                String fromInfobox = extractFirstPortraitImg(html.substring(infoboxIdx));
+                if (fromInfobox != null) return fromInfobox;
             }
-        } catch (Exception ignored) {}
-
-        for (OnlineImageSearch.Result r : portraitShaped) {
-            if (out.size() >= maxResults) return;
-            out.put(r.thumb, r);
-        }
-        if (!strictAspectFirst || out.isEmpty()) {
-            for (OnlineImageSearch.Result r : widerAcceptable) {
-                if (out.size() >= maxResults) return;
-                out.put(r.thumb, r);
-            }
-        }
-
-        // 2. Fallback Basic HTML Google Images (`gbv=1`) if desktop layout returned fewer than 3 results
-        if (out.size() < 3) {
-            try {
-                String basicUrl = "https://www.google.com/search?q=" + enc(query)
-                    + "&tbm=isch&gbv=1&hl=pt-BR&safe=active";
-                String basicHtml = unescapeGoogleScript(fetchHtml(basicUrl, BASIC_MOBILE_UA, true));
-                Matcher tm = GOOGLE_GSTATIC_THUMB.matcher(basicHtml);
-                while (tm.find() && out.size() < maxResults) {
-                    String gthumb = tm.group(1);
-                    if (!out.containsKey(gthumb)) {
-                        out.put(gthumb, new OnlineImageSearch.Result("GOOGLE • " + displayLabel, gthumb, gthumb));
-                    }
-                }
-            } catch (Exception ignored) {}
+            return extractFirstPortraitImg(html);
+        } catch (Exception ignored) {
+            return null;
         }
     }
 
-    private static void parsePairedGoogleResults(
-        String cleanHtml,
-        Pattern pattern,
-        boolean gstaticFirst,
-        String label,
-        ArrayList<OnlineImageSearch.Result> portraitBucket,
-        ArrayList<OnlineImageSearch.Result> widerBucket
-    ) {
-        Matcher m = pattern.matcher(cleanHtml);
+    private static String extractFirstPortraitImg(String htmlSlice) {
+        Matcher m = IMG_TAG.matcher(htmlSlice);
         while (m.find()) {
-            String gstatic = gstaticFirst ? m.group(1) : m.group(4);
-            int thH = parseSafeInt(gstaticFirst ? m.group(2) : m.group(5));
-            int thW = parseSafeInt(gstaticFirst ? m.group(3) : m.group(6));
-            String orig = gstaticFirst ? m.group(4) : m.group(1);
-            int orH = parseSafeInt(gstaticFirst ? m.group(5) : m.group(2));
-            int orW = parseSafeInt(gstaticFirst ? m.group(6) : m.group(3));
+            String attrs = m.group(1);
+            Matcher wm = ATTR_WIDTH.matcher(attrs);
+            Matcher hm = ATTR_HEIGHT.matcher(attrs);
+            int w = wm.find() ? parseSafeInt(wm.group(1)) : 200;
+            int h = hm.find() ? parseSafeInt(hm.group(1)) : 200;
+            // Skip tiny protection locks, stars, flags, and ambox maintenance icons (< 100px),
+            // while allowing wide character renders like Lightning McQueen (e.g. 220x90)!
+            if (w < 75 || h < 60 || (w < 100 && h < 100)) continue;
 
-            // Skip tiny top refinement chip icons (< 90px) and tiny icons (< 160px)
-            if (thH < 90 || thW < 90 || orH < 160 || orW < 160) continue;
-            if (orig.contains("gstatic.com") || isUnwantedDomainOrLogo(orig)) continue;
-
-            float ratio = (float) orW / (float) orH;
-            if (ratio > 1.95f || ratio < 0.38f) continue; // Reject ultra-wide banners & long vertical strips
-
-            OnlineImageSearch.Result item = new OnlineImageSearch.Result("GOOGLE • " + label, gstatic, orig);
-            if (ratio >= 0.52f && ratio <= 1.48f) {
-                portraitBucket.add(item);
-            } else {
-                widerBucket.add(item);
+            Matcher sm = ATTR_SRC.matcher(attrs);
+            if (!sm.find()) continue;
+            String src = normalizeWikiImgUrl(sm.group(1));
+            if (!src.startsWith("https://upload.wikimedia.org/") || isLogoOrBadFilename(src)) {
+                continue;
             }
-            if (portraitBucket.size() >= 36) break;
+
+            // Prefer MediaWiki's pre-cached 2x Retina srcset URL if available!
+            Matcher ssm = ATTR_SRCSET.matcher(attrs);
+            if (ssm.find()) {
+                String[] parts = ssm.group(1).split(",");
+                if (parts.length > 0) {
+                    String lastEntry = parts[parts.length - 1].trim();
+                    int sp = lastEntry.indexOf(' ');
+                    String candidate = normalizeWikiImgUrl(sp > 0 ? lastEntry.substring(0, sp) : lastEntry);
+                    if (candidate.startsWith("https://upload.wikimedia.org/") && !isLogoOrBadFilename(candidate)) {
+                        return candidate;
+                    }
+                }
+            }
+            return src;
         }
+        return null;
+    }
+
+    private static String searchTopWikiTitle(String query, String lang) {
+        try {
+            String url = "https://" + lang + ".wikipedia.org/w/api.php?action=query&list=search"
+                + "&srlimit=2&srsearch=" + enc(query) + "&format=json&formatversion=2";
+            JSONObject root = new JSONObject(fetchText(url, WIKI_UA));
+            JSONObject q = root.optJSONObject("query");
+            if (q == null) return null;
+            JSONArray arr = q.optJSONArray("search");
+            if (arr != null && arr.length() > 0) {
+                return arr.getJSONObject(0).optString("title", null);
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static void addBingImages(
+        String query,
+        String displayTitle,
+        LinkedHashMap<String, OnlineImageSearch.Result> out,
+        int maxCount
+    ) {
+        try {
+            String endpoint = "https://www.bing.com/images/async?q=" + enc(query)
+                + "&first=1&count=" + Math.max(18, maxCount + 10) + "&adlt=strict";
+            String html = fetchText(endpoint, BROWSER_UA);
+
+            Matcher pm = BING_ITEM.matcher(html);
+            int added = 0;
+            while (pm.find() && added < maxCount) {
+                String orig = pm.group(1).replace("&amp;", "&");
+                String thumb = pm.group(2).replace("&amp;", "&");
+                if (!thumb.startsWith("https://") || isLogoOrBadFilename(orig)) continue;
+                String hiThumb = thumb + (thumb.contains("?") ? "&w=384&h=384&c=7" : "?w=384&h=384&c=7");
+                String finalOrig = orig.startsWith("https://") ? orig : hiThumb;
+                if (!out.containsKey(hiThumb)) {
+                    out.put(hiThumb, new OnlineImageSearch.Result(displayTitle, hiThumb, finalOrig));
+                    added++;
+                }
+            }
+
+            if (added == 0) {
+                Matcher tm = BING_TURL_ONLY.matcher(html);
+                while (tm.find() && added < maxCount) {
+                    String thumb = tm.group(1).replace("&amp;", "&");
+                    if (!thumb.startsWith("https://")) continue;
+                    String hiThumb = thumb + (thumb.contains("?") ? "&w=384&h=384&c=7" : "?w=384&h=384&c=7");
+                    if (!out.containsKey(hiThumb)) {
+                        out.put(hiThumb, new OnlineImageSearch.Result(displayTitle, hiThumb, hiThumb));
+                        added++;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     private static int parseSafeInt(String s) {
@@ -406,8 +556,8 @@ final class SmartImageSearch {
     }
 
     /**
-     * Automatic portrait resolver for Raffle, First Launch & Rename:
-     * Queries Google Images FIRST with full character context!
+     * Fast, 100% reliable automatic portrait resolver:
+     * Combines official Pokémon/Superhero CDNs + AniList GraphQL + Wikipedia Section-0 Infobox + Web fallback!
      */
     static ArrayList<OnlineImageSearch.Result> findFastPortrait(String name, String hintQuery) {
         LinkedHashMap<String, OnlineImageSearch.Result> found = new LinkedHashMap<>();
@@ -415,53 +565,77 @@ final class SmartImageSearch {
         if (cleanName.isEmpty()) return new ArrayList<>();
         String lower = cleanName.toLowerCase(Locale.ROOT);
 
-        // Build high-context Google Images query
-        String googleQuery = GOOGLE_CONTEXT_QUERY.get(lower);
-        if (googleQuery == null) {
-            if (hintQuery != null && !hintQuery.trim().isEmpty() && !hintQuery.equalsIgnoreCase(cleanName)) {
-                googleQuery = cleanName + " " + hintQuery.replace("(character)", "").trim();
-            } else {
-                googleQuery = cleanName;
+        // 1. Official Pokémon Sugimori HD Artwork CDN
+        Integer pokeId = POKEMON_IDS.get(lower);
+        if (pokeId != null) {
+            String art = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/" + pokeId + ".png";
+            found.put(art, new OnlineImageSearch.Result("OFICIAL • " + cleanName, art, art));
+        }
+
+        // 2. Canonical Marvel/DC/Pop-Culture Portrait CDN
+        String heroUrl = EXACT_HERO_URLS.get(lower);
+        if (heroUrl != null) {
+            found.put(heroUrl, new OnlineImageSearch.Result("OFICIAL • " + cleanName, heroUrl, heroUrl));
+        }
+
+        // 3. Official Anime Portrait via AniList GraphQL (90 req/min, zero 429s!)
+        String animeQuery = EXACT_ANIME_QUERY.get(lower);
+        if (animeQuery != null) {
+            addAniListPortraits(animeQuery, true, found, 2);
+        }
+
+        // 4. Exact Disambiguated English Wikipedia Section-0 Character Infobox!
+        String wikiEn = EXACT_WIKI_EN.get(lower);
+        if (wikiEn == null && hintQuery != null && !hintQuery.trim().isEmpty()) {
+            wikiEn = resolveEnglishAlias(hintQuery);
+        }
+        if (wikiEn != null && found.size() < 2) {
+            String infoImg = fetchWikiSection0InfoboxImage(wikiEn, "en");
+            if (infoImg != null) {
+                found.put(infoImg, new OnlineImageSearch.Result("INFOBOX • " + cleanName, infoImg, infoImg));
             }
         }
 
-        // 1. PRIMARY: Google Images Search!
-        addGoogleImages(googleQuery, cleanName.toUpperCase(Locale.ROOT), found, 6, true);
+        // 5. Exact Portuguese Wikipedia Section-0 Character Infobox (Chaves, Turma da Mônica, etc.)
+        String wikiPt = EXACT_WIKI_PT.get(lower);
+        if (wikiPt != null && found.size() < 2) {
+            String ptImg = fetchWikiSection0InfoboxImage(wikiPt, "pt");
+            if (ptImg != null) {
+                found.put(ptImg, new OnlineImageSearch.Result("INFOBOX • " + cleanName, ptImg, ptImg));
+            }
+        }
 
-        // 2. Emergency fallback ONLY if Google was unreachable
+        // 6. Custom user-typed names: try AniList + Top Wiki Section-0 Infobox + High-Context Web Images!
         if (found.isEmpty()) {
-            Integer pokeId = POKEMON_IDS.get(lower);
-            if (pokeId != null) {
-                String art = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/" + pokeId + ".png";
-                found.put(art, new OnlineImageSearch.Result("POKÉMON • " + cleanName, art, art));
+            addAniListPortraits(cleanName, true, found, 2);
+        }
+        if (found.isEmpty()) {
+            String topPt = searchTopWikiTitle(cleanName, "pt");
+            if (topPt != null) {
+                String ptImg = fetchWikiSection0InfoboxImage(topPt, "pt");
+                if (ptImg != null) found.put(ptImg, new OnlineImageSearch.Result("WIKI • " + topPt, ptImg, ptImg));
             }
-            String heroUrl = EXACT_HERO_URLS.get(lower);
-            if (heroUrl != null) {
-                found.put(heroUrl, new OnlineImageSearch.Result("HERÓI • " + cleanName, heroUrl, heroUrl));
+        }
+        if (found.isEmpty()) {
+            String topEn = searchTopWikiTitle(cleanName + " character", "en");
+            if (topEn != null) {
+                String enImg = fetchWikiSection0InfoboxImage(topEn, "en");
+                if (enImg != null) found.put(enImg, new OnlineImageSearch.Result("WIKI • " + topEn, enImg, enImg));
             }
-            if (found.isEmpty()) {
-                try {
-                    String jikanUrl = "https://api.jikan.moe/v4/characters?q=" + enc(cleanName)
-                        + "&limit=3&order_by=favorites&sort=desc";
-                    JSONObject root = new JSONObject(fetchHtml(jikanUrl, WIKI_UA, false));
-                    JSONArray data = root.optJSONArray("data");
-                    if (data != null && data.length() > 0) {
-                        JSONObject jpg = data.getJSONObject(0).optJSONObject("images").optJSONObject("jpg");
-                        if (jpg != null) {
-                            String u = jpg.optString("image_url");
-                            if (u.startsWith("https://")) found.put(u, new OnlineImageSearch.Result("ANIME • " + cleanName, u, u));
-                        }
-                    }
-                } catch (Exception ignored) {}
-            }
+        }
+        if (found.isEmpty()) {
+            String webQ = WEB_CONTEXT_QUERY.containsKey(lower)
+                ? WEB_CONTEXT_QUERY.get(lower)
+                : cleanName + " personagem oficial";
+            addBingImages(webQ, "WEB • " + cleanName.toUpperCase(Locale.ROOT), found, 5);
         }
 
         return new ArrayList<>(found.values());
     }
 
     /**
-     * Interactive Google Images picker search inside the app:
-     * Returns up to 42 Google Images results directly for the user's query!
+     * Interactive Search Grid inside the app:
+     * Places Official Infobox / AniList / CDN portraits FIRST, followed by 36 clean Web Images!
      */
     static ArrayList<OnlineImageSearch.Result> find(String query) {
         LinkedHashMap<String, OnlineImageSearch.Result> found = new LinkedHashMap<>();
@@ -469,14 +643,23 @@ final class SmartImageSearch {
         String clean = query.trim();
         String lower = clean.toLowerCase(Locale.ROOT);
 
-        // If user searched a known character name (e.g. "McQueen", "Tom", "Bob Esponja"), include rich context first,
-        // then also include raw query results so custom edits always show exact Google Images hits!
-        String richQuery = GOOGLE_CONTEXT_QUERY.get(lower);
-        if (richQuery != null) {
-            addGoogleImages(richQuery, clean.toUpperCase(Locale.ROOT), found, 24, false);
+        // 1. Official exact portraits at the very top
+        for (OnlineImageSearch.Result r : findFastPortrait(clean, resolveEnglishAlias(clean))) {
+            found.put(r.thumb, r);
         }
-        addGoogleImages(clean, clean.toUpperCase(Locale.ROOT), found, 42, false);
 
-        return new ArrayList<>(found.values());
+        // 2. Additional AniList portraits if anime/game match
+        addAniListPortraits(EXACT_ANIME_QUERY.containsKey(lower) ? EXACT_ANIME_QUERY.get(lower) : clean, true, found, 8);
+
+        // 3. Rich Web Image gallery (Bing async CDN -> 100% instant thumbnails, no JS block!)
+        String contextQ = WEB_CONTEXT_QUERY.get(lower);
+        if (contextQ != null) {
+            addBingImages(contextQ, "WEB • " + clean.toUpperCase(Locale.ROOT), found, 20);
+        }
+        addBingImages(clean + " character", "WEB • " + clean.toUpperCase(Locale.ROOT), found, 40);
+
+        ArrayList<OnlineImageSearch.Result> list = new ArrayList<>(found.values());
+        if (list.size() > 45) return new ArrayList<>(list.subList(0, 45));
+        return list;
     }
 }

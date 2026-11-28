@@ -54,7 +54,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
     const clean = term.trim();
     if (!clean) return;
     setSearching(true);
-    setStatusMsg(`Buscando no Google Imagens por "${clean}"...`);
+    setStatusMsg(`Buscando retratos oficiais de "${clean}"...`);
     try {
       const items = await searchCharacterImagesOnline(clean);
       setResults(items);
@@ -64,7 +64,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
       }
       setStatusMsg(
         items.length > 0
-          ? `${items.length} fotos do Google Imagens! Toque em qualquer uma para trocar.`
+          ? `${items.length} retratos encontrados! Toque em qualquer um para usar.`
           : 'Nenhuma imagem encontrada com esse termo. Tente outro nome ou suba da galeria.'
       );
     } catch {
@@ -285,7 +285,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
                     : 'bg-[#141D2D] text-slate-300 border-slate-700 hover:bg-slate-800'
                 }`}
               >
-                <Search className="w-4 h-4" /> Google Imagens (no App)
+                <Search className="w-4 h-4" /> Pesquisar Foto no App
               </button>
               <button
                 type="button"

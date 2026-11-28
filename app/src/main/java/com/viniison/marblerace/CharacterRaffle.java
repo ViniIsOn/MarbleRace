@@ -366,7 +366,7 @@ final class CharacterRaffle {
         final File dir = new File(activity.getFilesDir(), "avatars");
         if (!dir.exists()) dir.mkdirs();
 
-        final Semaphore gate = new Semaphore(3); // 3 concurrent Google Images queries -> fast & never rate-limited!
+        final Semaphore gate = new Semaphore(5); // 5 concurrent official API downloads -> super fast!
         final AtomicInteger completed = new AtomicInteger(0);
         final AtomicInteger succeeded = new AtomicInteger(0);
 
@@ -395,7 +395,7 @@ final class CharacterRaffle {
                                 if (bmp != null && bmp.getWidth() > 8 && bmp.getHeight() > 8) {
                                     Bitmap scaled = framePortraitForMarble(bmp);
 
-                                    File out = new File(dir, "avatar_v33_" + System.nanoTime() + "_" + i + ".png");
+                                    File out = new File(dir, "avatar_v34_" + System.nanoTime() + "_" + i + ".png");
                                     try (FileOutputStream fos = new FileOutputStream(out)) {
                                         scaled.compress(Bitmap.CompressFormat.PNG, 100, fos);
                                     }
