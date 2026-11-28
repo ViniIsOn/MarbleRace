@@ -1,20 +1,46 @@
 package com.viniison.marblerace;
 
-import android.app.*;
-import android.content.*;
-import android.graphics.*;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
-import android.os.*;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
-import android.view.*;
-import android.widget.*;
-import java.io.*;
-import java.util.*;
-import java.util.concurrent.*;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.json.*;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 /**
  * Simple Marble Race + MIKAN Creator Studio (v3.0):
@@ -398,28 +424,10 @@ public final class MainActivity extends Activity {
     }
 
     private void openCharacterRaffle() {
-        new CharacterRaffle(this, io).open(new CharacterRaffle.Callback() {
-            @Override
-            public void onRacersReady(List<RaceEngine.Racer> raffled) {
-                racers.clear();
-                racers.addAll(raffled);
-                refresh();
-                toast("Sorteados " + raffled.size() + " personagens!");
-            }
-
-            @Override
-            public void onAvatarUpdated(RaceEngine.Racer racer, Bitmap bitmap) {
-                io.execute(() -> {
-                    try {
-                        saveAvatar(racer, bitmap);
-                        runOnUiThread(() -> {
-                            redrawRacers();
-                            saveRacers();
-                            if (preview != null) preview.invalidate();
-                        });
-                    } catch (Exception ignored) {}
-                });
-            }
+        new CharacterRaffle(this, io).showMenu(raffled -> {
+            racers.clear();
+            racers.addAll(raffled);
+            refresh();
         });
     }
 
