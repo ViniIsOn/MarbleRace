@@ -19,6 +19,7 @@ public final class ModeRenderer {
     private float camera=0;
     private final RaceRenderer courseRenderer=new RaceRenderer();
     private final CoreBattleRenderer battleRenderer=new CoreBattleRenderer();
+    private final MikanEliminationRenderer mikanElimRenderer=new MikanEliminationRenderer();
     public void resetCamera(){camera=0;courseRenderer.resetCamera();}
     private void disc(Canvas c,int color,float x,float y,float radius){
         paint.reset();paint.setAntiAlias(true);paint.setColor(color);
@@ -51,6 +52,10 @@ public final class ModeRenderer {
         if(original.getWidth()==0||original.getHeight()==0)return;
         if(engine.mode==ModeEngine.RING){
             renderRingStartAndRace(original,engine,exporting);
+            return;
+        }
+        if(engine.mode==ModeEngine.MIKAN_ELIM && engine.mikanElim!=null){
+            mikanElimRenderer.render(original,engine.mikanElim);
             return;
         }
         if(engine.mode==ModeEngine.CORE && engine.coreBattle!=null){
@@ -175,26 +180,37 @@ public final class ModeRenderer {
         camera+=(cameraDesired-camera)*.13f;
         c.save();c.translate(0,-camera);
         float begin=Math.max(0,camera-100),end=Math.min(ModeEngine.FINISH+300,camera+h+200);
-        rect(c,0xFF2D3C49,60,begin,1020,end,20);
+        // Dark checkerboard MIKAN background + industrial conveyor belts
+        rect(c,0xFF0A0D14,60,begin,1020,end,20);
+        for(float ty=(float)Math.floor(begin/60)*60;ty<end;ty+=60){
+            int row=(int)(ty/60);
+            for(int tx=60;tx<980;tx+=60){
+                if(((tx/60)+row)%2==0)rect(c,0xFF131824,tx,ty,tx+60,ty+60,0);
+            }
+        }
         for(int side=0;side<2;side++){
-            float x=side==0?95:985;
-            line(c,0xFFFAF7D9,13,x,begin,x,end);
+            float x=side==0?88:992;
+            line(c,0xFF38BDF8,10,x,begin,x,end);
         }
-        for(float y=(float)Math.floor(begin/195)*195;y<=end;y+=195){
-            for(int i=0;i<5;i++)
-                rect(c,0xFF435668,130+i*190,y+15,142+i*190,y+95,7);
-        }
-        for(float y=430;y<ModeEngine.FINISH;y+=850){
-            rect(c,0xFF8F66D9,115,y-12,967,y+15,11);
-            for(int i=0;i<8;i++)
-                disc(c,0xFFFFCD67,177+i*101,y,12);
+        for(float y=420;y<ModeEngine.FINISH;y+=440){
+            if(y<begin-90||y>end+90)continue;
+            boolean right=((int)(y/440))%2==0;
+            float bx1=right?110:330,bx2=right?750:970;
+            rect(c,0xFFCBD5E1,bx1,y-27,bx2,y+27,27);
+            disc(c,0xFF475569,bx1+27,y,21);
+            disc(c,0xFF475569,bx2-27,y,21);
+            for(int p=0;p<4;p++){
+                float px=190+p*230;
+                disc(c,0xFFFFFFFF,px,y+190,22);
+                disc(c,0xFF0A0D14,px,y+190,14);
+            }
         }
         for(ModeEngine.Orb b:game.orbs)trail(c,b,2.3f);
         for(ModeEngine.Orb b:game.orbs)ball(c,b,b.x,b.y,33);
         float fy=ModeEngine.FINISH;
         if(fy>=begin && fy<=end){
             rect(c,Color.WHITE,75,fy-8,1005,fy+25,0);
-            type(c,"FINISH",540,fy-40,45,Color.WHITE,true);
+            type(c,"FINISH",540,fy-40,45,0xFFFFE600,true);
         }
         c.restore();
     }

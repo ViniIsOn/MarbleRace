@@ -53,10 +53,11 @@ public class MainActivity extends Activity {
     private MusicLibrary music;
     private TextView musicButton;
     private LinearLayout racerRow;
-    private TextView startButton,speedButton,trackButton,modeButton;
+    private TextView startButton,speedButton,trackButton,modeButton,aspectButton,exportButton;
     private LinearLayout classicTrackRow;
-    private int selectedMode=1;
+    private int selectedMode=ModeEngine.MIKAN_ELIM+1;
     private int selectedTrack=0;
+    private boolean horizontal16x9=false;
     private boolean coreScoreRecorded=false;
     private RaceEngine.Racer pendingPicker;
     private float speed=1;
@@ -67,10 +68,11 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         loadRacers();
-        selectedMode=getPreferences(0).getInt("mode_v3",1);
-        if(selectedMode<0||selectedMode>ModeEngine.NAMES.length)selectedMode=1;
+        selectedMode=getPreferences(0).getInt("mode_v3",ModeEngine.MIKAN_ELIM+1);
+        if(selectedMode<0||selectedMode>ModeEngine.NAMES.length)selectedMode=ModeEngine.MIKAN_ELIM+1;
         selectedTrack=getPreferences(0).getInt("track_v2",0);
         if(selectedTrack<0||selectedTrack>=RaceEngine.TRACK_NAMES.length)selectedTrack=0;
+        horizontal16x9=getPreferences(0).getBoolean("aspect_16x9",false);
         race=new RaceEngine(racers,selectedTrack);
         mini=new ModeEngine(racers,Math.max(0,selectedMode-1));
         loadCoreScore();
@@ -111,17 +113,23 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         LinearLayout brand=row();
-        TextView mark=text("●",37,LIME,true);
-        brand.addView(mark,new LinearLayout.LayoutParams(dp(42),dp(56)));
+        ImageView mark=new ImageView(this);
+        mark.setImageResource(R.drawable.app_icon);
+        mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        mark.setBackground(shape(0xFF090D16,12));
+        mark.setClipToOutline(true);
+        LinearLayout.LayoutParams markLp=new LinearLayout.LayoutParams(dp(44),dp(44));
+        markLp.rightMargin=dp(9);
+        brand.addView(mark,markLp);
         LinearLayout brandText=column();
         TextView h=text("MARBLE LAB",22,Color.WHITE,true);
         h.setLetterSpacing(.055f);
         brandText.addView(h,new LinearLayout.LayoutParams(-2,dp(31)));
-        TextView sub=text("CREATOR ARENA  /  6 MODOS",10,0xFF97B1BF,true);
-        sub.setLetterSpacing(.13f);
+        TextView sub=text("MIKAN ARENA  /  SORTEIO & KIT VIRAL",10,0xFF97B1BF,true);
+        sub.setLetterSpacing(.11f);
         brandText.addView(sub);
         brand.addView(brandText,new LinearLayout.LayoutParams(0,-2,1));
-        TextView noAds=text("v1.10  •  SEM ADS",10,LIME,true);
+        TextView noAds=text("v2.0  •  SEM ADS",10,LIME,true);
         noAds.setGravity(Gravity.CENTER);
         noAds.setBackground(shape(0xFF223A32,12));
         brand.addView(noAds,new LinearLayout.LayoutParams(dp(112),dp(31)));
@@ -199,12 +207,25 @@ public class MainActivity extends Activity {
             startButton.setText("▶  INICIAR");preview.invalidate();
         });
         speedButton=button("1×",false);
-        LinearLayout.LayoutParams speedp=new LinearLayout.LayoutParams(0,dp(49),.85f);
-        speedp.leftMargin=dp(6);controls.addView(speedButton,speedp);
+        LinearLayout.LayoutParams speedp=new LinearLayout.LayoutParams(0,dp(49),.75f);
+        speedp.leftMargin=dp(5);controls.addView(speedButton,speedp);
         speedButton.setOnClickListener(v->{
             speedIndex=(speedIndex+1)%speeds.length;
             speed=speeds[speedIndex];
             speedButton.setText(speed==1?"1×":speed==1.5?"1.5×":"2×");
+        });
+        aspectButton=button(horizontal16x9?"16:9":"9:16",false);
+        aspectButton.setTextColor(0xFFFFD166);
+        LinearLayout.LayoutParams aspectp=new LinearLayout.LayoutParams(0,dp(49),.88f);
+        aspectp.leftMargin=dp(5);controls.addView(aspectButton,aspectp);
+        aspectButton.setOnClickListener(v->{
+            horizontal16x9=!horizontal16x9;
+            getPreferences(0).edit().putBoolean("aspect_16x9",horizontal16x9).apply();
+            aspectButton.setText(horizontal16x9?"16:9":"9:16");
+            if(exportButton!=null)
+                exportButton.setText(horizontal16x9?"●  EXPORTAR MP4 16:9":"●  EXPORTAR MP4 9:16");
+            preview.invalidate();
+            toast(horizontal16x9?"Formato 16:9 Horizontal (YouTube)":"Formato 9:16 Vertical (Shorts e Kwai)");
         });
         root.addView(controls,new LinearLayout.LayoutParams(-1,dp(49)));
 
@@ -226,14 +247,24 @@ public class MainActivity extends Activity {
 
         LinearLayout toolbar=row();
         LinearLayout titles=column();
-        TextView title=text("CORREDORES",15,Color.WHITE,true);
-        title.setLetterSpacing(.07f);
-        titles.addView(title,new LinearLayout.LayoutParams(-1,dp(25)));
-        titles.addView(text("Toque para editar nome ou imagem",11,0xFF91A8B3,false));
-        toolbar.addView(titles,new LinearLayout.LayoutParams(0,dp(49),1));
-        TextView add=button("+ ADICIONAR",false);
+        TextView title=text("PERSONAGENS",14,Color.WHITE,true);
+        title.setLetterSpacing(.05f);
+        titles.addView(title,new LinearLayout.LayoutParams(-1,dp(23)));
+        titles.addView(text("Toque para foto/nome",10,0xFF91A8B3,false));
+        toolbar.addView(titles,new LinearLayout.LayoutParams(0,dp(48),1));
+        TextView raffleBtn=button("🎲 SORTEAR",false);
+        raffleBtn.setTextColor(0xFFFFD166);
+        LinearLayout.LayoutParams rfp=new LinearLayout.LayoutParams(dp(106),dp(39));
+        rfp.rightMargin=dp(6);
+        toolbar.addView(raffleBtn,rfp);
+        raffleBtn.setOnClickListener(v->new CharacterRaffle(this,io).showMenu(newList->{
+            racers.clear();
+            racers.addAll(newList);
+            refresh();
+        }));
+        TextView add=button("+ NOVO",false);
         add.setTextColor(LIME);
-        toolbar.addView(add,new LinearLayout.LayoutParams(dp(119),dp(39)));
+        toolbar.addView(add,new LinearLayout.LayoutParams(dp(84),dp(39)));
         add.setOnClickListener(v->addRacer());
         LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-1,dp(52));tp.topMargin=dp(9);
         root.addView(toolbar,tp);
@@ -245,15 +276,34 @@ public class MainActivity extends Activity {
         root.addView(scroller,new LinearLayout.LayoutParams(-1,dp(107)));
         redrawRacers();
 
-        TextView export=button("●  EXPORTAR SHORT  •  MP4  9:16",true);
+        LinearLayout bottomActions=row();
+        exportButton=button(horizontal16x9?"●  EXPORTAR MP4 16:9":"●  EXPORTAR MP4 9:16",true);
+        bottomActions.addView(exportButton,new LinearLayout.LayoutParams(0,dp(48),1.35f));
+        exportButton.setOnClickListener(v->exportVideo());
+
+        TextView kitButton=button("🚀 KIT YT & KWAI",false);
+        kitButton.setBackground(shape(0xFFFF6B35,14));
+        kitButton.setTextColor(Color.WHITE);
+        LinearLayout.LayoutParams kitParams=new LinearLayout.LayoutParams(0,dp(48),1f);
+        kitParams.leftMargin=dp(6);
+        bottomActions.addView(kitButton,kitParams);
+        kitButton.setOnClickListener(v->openPostingKit());
+
         LinearLayout.LayoutParams exp=new LinearLayout.LayoutParams(-1,dp(48));
         exp.topMargin=dp(7);
-        root.addView(export,exp);
-        export.setOnClickListener(v->exportVideo());
+        root.addView(bottomActions,exp);
 
-        TextView foot=text("v1.10 • EQUIPAMENTOS • MP4 9:16",10,0xFF859BA7,true);
+        TextView foot=text("v2.0 • MIKAN STUDIO • YOUTUBE & KWAI",10,0xFF859BA7,true);
         foot.setLetterSpacing(.065f);foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp=new LinearLayout.LayoutParams(-1,dp(25));root.addView(foot,fp);
+    }
+    private String currentWinnerName(){
+        if(selectedMode==0 && race!=null && race.winner()!=null)return race.winner().racer.name;
+        if(selectedMode!=0 && mini!=null && mini.winner()!=null)return mini.winner().racer.name;
+        return null;
+    }
+    private void openPostingKit(){
+        new PostingKitDialog(this).show(racers,modeName(),currentWinnerName(),horizontal16x9);
     }
     private void updateMusicButton(){
         if(musicButton==null || music==null)return;
@@ -692,6 +742,7 @@ public class MainActivity extends Activity {
         // Snapshot: racing changes after export do not modify the export.
         ArrayList<RaceEngine.Racer> snapshot=new ArrayList<>(racers);
         final int exportTrack=selectedTrack,exportMode=selectedMode;
+        final boolean exportWide=horizontal16x9;
         final String exportMusic=music.selectedUri();
         // Preserve this particular race for consistent exports (same winner and map).
         final long exportSeed=exportMode==0?race.seed:mini.seed;
@@ -699,7 +750,7 @@ public class MainActivity extends Activity {
         final long startedAt=SystemClock.elapsedRealtime();
         io.execute(()->{
             try{
-                Uri video=VideoExporter.export(this,snapshot,exportTrack,exportMode,exportSeed,exportMusic,
+                Uri video=VideoExporter.export(this,snapshot,exportTrack,exportMode,exportSeed,exportWide,exportMusic,
                     new VideoExporter.Progress(){
                         @Override public void update(int pct){
                             runOnUiThread(()->{if(!cancel.get()){
@@ -717,13 +768,14 @@ public class MainActivity extends Activity {
                     },cancel);
                 runOnUiThread(()->{
                     progressDialog.dismiss();
-                    toast("Short salvo em Filmes/MarbleRace!");
+                    toast("Vídeo salvo em Filmes/MarbleRace!");
                     new AlertDialog.Builder(this).setTitle("VÍDEO PRONTO!")
-                        .setMessage("O MP4 foi salvo em Filmes/MarbleRace, em 720×1280. "+
+                        .setMessage("O MP4 foi salvo em Filmes/MarbleRace ("+(exportWide?"1280×720 16:9":"720×1280 9:16")+"). "+
                             (audioWarning[0]!=null?"ATENÇÃO: trilha não incorporada. "+audioWarning[0]:
                             (exportMusic==null?"Vídeo sem música. Adicione no editor antes de publicar.":
-                            "Música incorporada ao Short. Confira volume e crédito da faixa.")))
+                            "Música incorporada ao vídeo. Confira volume e crédito da faixa.")))
                         .setNegativeButton("Fechar",null)
+                        .setNeutralButton("🚀 Kit YT/Kwai",(d,w)->openPostingKit())
                         .setPositiveButton("Abrir vídeo",(d,w)->{
                             Intent i=new Intent(Intent.ACTION_VIEW);
                             i.setDataAndType(video,"video/mp4");

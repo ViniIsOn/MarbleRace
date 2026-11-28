@@ -10,16 +10,17 @@ import java.util.Random;
  */
 public final class ModeEngine {
     public static final String[] NAMES={
-        "CORRIDA DO ARO","ELIMINAÇÃO","CORE DESTRUCTION","CORRIDA DE MINHOCAS","BICICLETAS"
+        "CORRIDA DO ARO","ELIMINAÇÃO","CORE DESTRUCTION","CORRIDA DE MINHOCAS","BICICLETAS","ELIMINAÇÃO MIKAN"
     };
     public static final String[] DESCRIPTIONS={
         "Contagem no aro, depois pista com obstáculos e chegada",
         "A arena encolhe até sobrar um vencedor",
         "Física 2D • até 300 bolinhas por time • núcleos e armaduras",
-        "Minhocas coloridas disputam uma pista",
-        "Bicicletas enfrentam rampas e obstáculos"
+        "Minhocas em esteiras industriais + proliferação estilo MIKAN",
+        "Bicicletas enfrentam rampas e obstáculos",
+        "Fases mecânicas com alavancas amarelas, esteiras e coluna DROPOUTS"
     };
-    public static final int RING=0,ELIMINATION=1,CORE=2,WORMS=3,BIKES=4;
+    public static final int RING=0,ELIMINATION=1,CORE=2,WORMS=3,BIKES=4,MIKAN_ELIM=5;
     public static final float CX=540f, CY=905f, FINISH=6250f;
     public static class Orb {
         public final RaceEngine.Racer racer;
@@ -42,6 +43,7 @@ public final class ModeEngine {
     public enum RingPhase { COUNTDOWN, TRANSITION, RACING, FINISHED }
     public final RaceEngine ringRace;
     public final CoreBattleEngine coreBattle;
+    public final MikanEliminationEngine mikanElim;
     public RingPhase ringPhase(){
         if(mode!=RING)return RingPhase.RACING;
         if(ringRace!=null && !ringRace.balls.isEmpty() &&
@@ -63,6 +65,7 @@ public final class ModeEngine {
         for(RaceEngine.Racer racer:racers)orbs.add(new Orb(racer));
         ringRace=this.mode==RING?new RaceEngine(racers,0,seed^0x71A4BEEF5L):null;
         coreBattle=this.mode==CORE?new CoreBattleEngine(seed):null;
+        mikanElim=this.mode==MIKAN_ELIM?new MikanEliminationEngine(racers,seed):null;
         random=new Random(seed^(889L+this.mode*31L));
         reset();
     }
@@ -74,6 +77,7 @@ public final class ModeEngine {
         elapsed=0;running=false;finished=0;coreLife=28;
         if(ringRace!=null)ringRace.reset();
         if(coreBattle!=null)coreBattle.reset();
+        if(mikanElim!=null)mikanElim.reset();
         for(int i=0;i<orbs.size();i++){
             Orb b=orbs.get(i);
             b.place=0;b.out=false;b.score=0;b.hits=0;b.jumpTime=0;b.trailN=0;b.trailIndex=0;
@@ -122,8 +126,20 @@ public final class ModeEngine {
         running=false;
     }
     public void advance(float dt){
-        if(!running||orbs.size()<2||((mode==RING||mode==ELIMINATION||mode==CORE)&&winner()!=null))return;
+        if(!running||orbs.size()<2||((mode==RING||mode==ELIMINATION||mode==CORE||mode==MIKAN_ELIM)&&winner()!=null))return;
         dt=clamp(dt,0,.04f);
+        if(mode==MIKAN_ELIM && mikanElim!=null){
+            mikanElim.advance(dt);
+            elapsed=mikanElim.elapsed;
+            if(mikanElim.finished){
+                finished=orbs.size();
+                if(mikanElim.champion!=null){
+                    for(Orb orb:orbs)if(orb.racer==mikanElim.champion.racer)orb.place=1;
+                }
+                running=false;
+            }
+            return;
+        }
         if(mode==CORE && coreBattle!=null){
             coreBattle.advance(dt);
             elapsed=coreBattle.elapsed;
@@ -282,6 +298,11 @@ public final class ModeEngine {
         }
     }
     public Orb winner(){
+        if(mode==MIKAN_ELIM && mikanElim!=null){
+            if(!mikanElim.finished || mikanElim.champion==null)return null;
+            for(Orb orb:orbs)if(orb.racer==mikanElim.champion.racer)return orb;
+            return orbs.isEmpty()?null:orbs.get(0);
+        }
         if(mode==CORE && coreBattle!=null){
             return coreBattle.finished && coreBattle.winner>=0 &&
                 coreBattle.winner<orbs.size()?orbs.get(coreBattle.winner):null;

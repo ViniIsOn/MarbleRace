@@ -1,0 +1,17 @@
+{
+  "name": "MarbleLab MIKAN Studio",
+  "short_name": "MarbleLab",
+  "description": "Corrida de Bolinhas estilo MIKAN com Sorteador de Personagens, Busca de Imagens e Kit YouTube/Kwai",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07090e",
+  "theme_color": "#f59e0b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

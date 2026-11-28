@@ -60,6 +60,11 @@ final class SmartImageSearch {
             }catch(Exception ignored){}
         }
         try{
+            String endpoint="https://api.jikan.moe/v4/characters?q="+enc(query)
+                +"&limit=10&order_by=favorites&sort=desc";
+            addJikan(fetch(endpoint),found);
+        }catch(Exception ignored){}
+        try{
             String search=(alt[1].equals(query+" character")?query:alt[1]);
             String endpoint="https://commons.wikimedia.org/w/api.php?action=query"
                 +"&generator=search&gsrnamespace=6&gsrlimit=35&gsrsearch="+enc(search)
@@ -90,6 +95,19 @@ final class SmartImageSearch {
             String title=page.optString("title");
             if(uri.startsWith("https://")&&!results.containsKey(uri))
                 results.put(uri,new OnlineImageSearch.Result(source+" • "+title,uri,uri));
+        }
+    }
+    private static void addJikan(JSONObject root,LinkedHashMap<String,OnlineImageSearch.Result> results){
+        JSONArray data=root.optJSONArray("data");
+        if(data==null)return;
+        for(int i=0;i<data.length();i++){
+            JSONObject item=data.optJSONObject(i);if(item==null)continue;
+            JSONObject images=item.optJSONObject("images");if(images==null)continue;
+            JSONObject jpg=images.optJSONObject("jpg");if(jpg==null)continue;
+            String url=jpg.optString("image_url");
+            if(url.startsWith("https://")&&!url.contains("questionmark")&&!results.containsKey(url)){
+                results.put(url,new OnlineImageSearch.Result("ANIME/GAMES • "+item.optString("name","Personagem"),url,url));
+            }
         }
     }
     private static void addCommons(JSONObject root,LinkedHashMap<String,OnlineImageSearch.Result> results){

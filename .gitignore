@@ -1,0 +1,23 @@
+# Gradle & Android
+.gradle/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+*.dex
+*.class
+captures/
+.externalNativeBuild/
+.cxx/
+.idea/
+*.iml
+
+# Web App (Node / Vite)
+node_modules/
+web/node_modules/
+web/dist/
+dist/
+.vite/
+*.log
+.DS_Store
