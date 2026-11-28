@@ -1,0 +1,73 @@
+name: Build TAS Block Blast APK
+on:
+  push:
+    branches:
+      - main
+      - 'arena/**'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Test & Build TAS Block Blast APK
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK 35
+        shell: bash
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | head -n 1)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::Android SDK manager unavailable on this runner"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Configure Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Run TAS Block Blast Solver & Computer Vision Smoke Tests
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/tas-tests"
+          javac -encoding UTF-8 -d "$RUNNER_TEMP/tas-tests" \
+            tasblockblast/src/main/java/com/viniison/tasblockblast/BlockShape.java \
+            tasblockblast/src/main/java/com/viniison/tasblockblast/BitboardSolver.java \
+            tasblockblast/src/main/java/com/viniison/tasblockblast/BoardVisionParser.java \
+            tasblockblast/src/main/java/com/viniison/tasblockblast/BlockBlastSimEngine.java \
+            tests/com/viniison/tasblockblast/TasBlockBlastSmokeTest.java
+          java -cp "$RUNNER_TEMP/tas-tests" com.viniison.tasblockblast.TasBlockBlastSmokeTest
+
+      - name: Build TAS Block Blast Debug APK
+        run: gradle :tasblockblast:assembleDebug --no-daemon --stacktrace
+
+      - name: Rename APK for easy download
+        shell: bash
+        run: |
+          cp tasblockblast/build/outputs/apk/debug/tasblockblast-debug.apk \
+             tasblockblast/build/outputs/apk/debug/TAS-Block-Blast.apk
+          ls -lh tasblockblast/build/outputs/apk/debug/TAS-Block-Blast.apk
+
+      - name: Upload TAS Block Blast APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: TAS-Block-Blast-APK
+          path: tasblockblast/build/outputs/apk/debug/TAS-Block-Blast.apk
+          retention-days: 30

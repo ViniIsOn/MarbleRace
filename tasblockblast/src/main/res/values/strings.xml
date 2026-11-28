@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TAS Block Blast</string>
+    <string name="accessibility_service_label">TAS Block Blast (Toque Automático)</string>
+    <string name="accessibility_service_description">Executa movimentos de arrastar e soltar de altíssima precisão no Block Blast usando o motor de IA Bitboard TAS.</string>
+</resources>

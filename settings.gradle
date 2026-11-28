@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = 'MarbleRace'
-include ':app'
+include ':app', ':tasblockblast'
