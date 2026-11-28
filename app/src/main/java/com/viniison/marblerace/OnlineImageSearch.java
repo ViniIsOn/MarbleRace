@@ -83,11 +83,11 @@ final class OnlineImageSearch {
             HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
             c.setInstanceFollowRedirects(true);
             c.setRequestMethod("GET");
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(10000);
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(6500);
             c.setRequestProperty("User-Agent", current.contains("wikimedia.org") ? WIKI_UA : BROWSER_UA);
             c.setRequestProperty("Api-User-Agent", WIKI_UA);
-            c.setRequestProperty("Accept", "image/jpeg,image/png,image/webp,image/*,*/*;q=0.8");
+            c.setRequestProperty("Accept", "image/png,image/jpeg,image/webp;q=0.9,*/*;q=0.5");
             try {
                 int code = c.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -259,7 +259,7 @@ final class OnlineImageSearch {
         body.addView(grid, new LinearLayout.LayoutParams(-1, dp(320)));
 
         dialog = new AlertDialog.Builder(activity)
-            .setTitle("BUSCAR FOTO DO PERSONAGEM")
+            .setTitle("GOOGLE IMAGENS • ESCOLHER FOTO")
             .setView(body)
             .setNegativeButton("Fechar", null)
             .create();
@@ -281,27 +281,22 @@ final class OnlineImageSearch {
             loading.setVisibility(View.VISIBLE);
             status.setText("Aplicando imagem...");
             io.execute(() -> {
-                try {
-                    Bitmap pic = download(image.original);
-                    ui.post(() -> {
-                        loading.setVisibility(View.GONE);
-                        if (dialog != null && dialog.isShowing()) dialog.dismiss();
-                        listener.onImage(pic, image.title);
-                    });
-                } catch (Exception e) {
-                    if (cachedThumb != null) {
-                        ui.post(() -> {
-                            loading.setVisibility(View.GONE);
-                            if (dialog != null && dialog.isShowing()) dialog.dismiss();
-                            listener.onImage(cachedThumb, image.title);
-                        });
-                    } else {
-                        ui.post(() -> {
-                            loading.setVisibility(View.GONE);
-                            status.setText("Falha nessa miniatura. Toque em outra foto ao lado!");
-                        });
-                    }
+                Bitmap pic = null;
+                try { pic = download(image.original); } catch (Exception ignored) {}
+                if (pic == null && !image.thumb.equals(image.original)) {
+                    try { pic = download(image.thumb); } catch (Exception ignored) {}
                 }
+                if (pic == null) pic = cachedThumb;
+                final Bitmap finalPic = pic;
+                ui.post(() -> {
+                    loading.setVisibility(View.GONE);
+                    if (finalPic != null) {
+                        if (dialog != null && dialog.isShowing()) dialog.dismiss();
+                        listener.onImage(finalPic, image.title);
+                    } else {
+                        status.setText("Falha nessa miniatura. Toque em outra foto ao lado!");
+                    }
+                });
             });
         });
 
@@ -319,7 +314,7 @@ final class OnlineImageSearch {
             return;
         }
         final int serial = ++searchSerial;
-        status.setText("Buscando fotos de \"" + q + "\"...");
+        status.setText("Buscando no Google Imagens por \"" + q + "\"...");
         loading.setVisibility(View.VISIBLE);
         results.clear();
         adapter.notifyDataSetChanged();
@@ -334,7 +329,7 @@ final class OnlineImageSearch {
                 adapter.notifyDataSetChanged();
                 status.setText(found.isEmpty()
                     ? "Sem resultados (verifique sua internet) ou toque em GOOGLE ↗."
-                    : found.size() + " fotos encontradas! Toque em qualquer uma para usar.");
+                    : found.size() + " fotos do Google Imagens! Toque em uma para usar.");
             });
         });
     }
@@ -351,8 +346,9 @@ final class OnlineImageSearch {
             item.setBackground(bg(0xFF22313B, dp(9)));
 
             ImageView preview = new ImageView(activity);
-            preview.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            item.addView(preview, new LinearLayout.LayoutParams(-1, dp(90)));
+            preview.setBackgroundColor(0xFFF8FAFC);
+            preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            item.addView(preview, new LinearLayout.LayoutParams(-1, dp(96)));
 
             TextView label = new TextView(activity);
             label.setPadding(dp(5), dp(3), dp(5), dp(3));

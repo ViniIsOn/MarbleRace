@@ -43,8 +43,11 @@ import { CharacterEditorModal } from './components/CharacterEditorModal';
 import { RaffleAndImportModal } from './components/RaffleAndImportModal';
 import { PostingKitModal } from './components/PostingKitModal';
 
-const STORAGE_KEY = 'marblelab_simple_mikan_racers_v5_accurate';
-const LEGACY_V4_KEY = 'marblelab_simple_mikan_racers_v4';
+const STORAGE_KEY = 'marblelab_simple_mikan_racers_v6_google';
+const LEGACY_KEYS = [
+  'marblelab_simple_mikan_racers_v5_accurate',
+  'marblelab_simple_mikan_racers_v4',
+];
 
 const INITIAL_NAMES = [
   'Goku',
@@ -116,15 +119,17 @@ export function App() {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length >= 2) return parsed;
       }
-      // Migrate names/custom uploads from v4 while purging inaccurate v3.1 auto-URLs!
-      const legacy = localStorage.getItem(LEGACY_V4_KEY);
-      if (legacy) {
-        const parsed = JSON.parse(legacy);
-        if (Array.isArray(parsed) && parsed.length >= 2) {
-          return parsed.map((r: RacerConfig) => ({
-            ...r,
-            imageUrl: r.imageUrl?.startsWith('data:') ? r.imageUrl : undefined,
-          }));
+      // Migrate names/custom gallery uploads while refreshing all auto-URLs from Google Images!
+      for (const legacyKey of LEGACY_KEYS) {
+        const legacy = localStorage.getItem(legacyKey);
+        if (legacy) {
+          const parsed = JSON.parse(legacy);
+          if (Array.isArray(parsed) && parsed.length >= 2) {
+            return parsed.map((r: RacerConfig) => ({
+              ...r,
+              imageUrl: r.imageUrl?.startsWith('data:') ? r.imageUrl : undefined,
+            }));
+          }
         }
       }
     } catch {
@@ -498,7 +503,7 @@ export function App() {
                     <span className="text-amber-400">& MIKAN</span>
                   </h1>
                   <span className="hidden sm:inline-block px-2 py-0.5 rounded-md bg-lime-400/15 text-lime-300 border border-lime-400/30 text-[10px] font-black uppercase">
-                    v3.2 • Fotos Oficiais 🎯
+                    v3.3 • Google Imagens 🔍
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 hidden sm:block">

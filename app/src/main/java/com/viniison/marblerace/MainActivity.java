@@ -671,8 +671,8 @@ public final class MainActivity extends Activity {
 
     private void editRacer(RaceEngine.Racer racer) {
         String[] choices = {
-            "⚡  Baixar foto automática pelo nome (" + racer.name + ")",
-            "⌕  Pesquisar e escolher foto online no app",
+            "⚡  Baixar foto do Google agora (" + racer.name + ")",
+            "🔍  Escolher foto no Google Imagens",
             "▣  Subir imagem da Galeria do celular",
             "✎  Renomear personagem",
             "●  Escolher cor da bolinha e rastro",
@@ -781,6 +781,7 @@ public final class MainActivity extends Activity {
                 boolean wasAutoOrEmpty = racer.avatar == null
                     || racer.imagePath == null
                     || racer.imagePath.isEmpty()
+                    || racer.imagePath.contains("avatar_v33_")
                     || racer.imagePath.contains("avatar_v32_")
                     || racer.imagePath.contains("avatar_auto_");
                 if (!newName.equalsIgnoreCase(oldName) && wasAutoOrEmpty) {
@@ -978,9 +979,11 @@ public final class MainActivity extends Activity {
 
     private void loadRacers() {
         try {
-            String stored = getPreferences(0).getString("racers_v5_accurate", "");
+            String stored = getPreferences(0).getString("racers_v6_google", "");
             if (stored.isEmpty()) {
-                // Migrate names from v4, but discard inaccurate v3.1 auto-downloaded avatars
+                stored = getPreferences(0).getString("racers_v5_accurate", "");
+            }
+            if (stored.isEmpty()) {
                 stored = getPreferences(0).getString("racers_v4", "");
             }
             if (!stored.isEmpty()) {
@@ -988,8 +991,8 @@ public final class MainActivity extends Activity {
                 for (int i = 0; i < a.length() && i < 24; i++) {
                     JSONObject o = a.getJSONObject(i);
                     String path = o.optString("path", "");
-                    // Discard old v3.1 inaccurate auto-portraits so v3.2 downloads 100% accurate ones!
-                    if (path.contains("avatar_auto_") || path.contains("avatar_raffle_")) {
+                    // Discard pre-Google auto-portraits so v3.3 downloads fresh Google Images!
+                    if (path.contains("avatar_v32_") || path.contains("avatar_auto_") || path.contains("avatar_raffle_")) {
                         path = "";
                     }
                     Bitmap b = path.isEmpty() ? null : BitmapFactory.decodeFile(path);
@@ -1028,7 +1031,7 @@ public final class MainActivity extends Activity {
                 o.put("color", r.color);
                 array.put(o);
             }
-            getPreferences(0).edit().putString("racers_v5_accurate", array.toString()).apply();
+            getPreferences(0).edit().putString("racers_v6_google", array.toString()).apply();
             ArrayList<RaceEngine.Racer> snapshot = new ArrayList<>(racers);
             final int mode = selectedMode, track = selectedTrack;
             autoSaveQueue.execute(() -> {

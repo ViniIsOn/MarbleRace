@@ -15,6 +15,7 @@ import {
   getCorsSafeAvatarCanvas,
   OnlineImageItem,
   readFileAsDataUrl,
+  resolveBestDisplayUrl,
   searchCharacterImagesOnline,
 } from '../services/imageSearchService';
 
@@ -53,17 +54,17 @@ export const CharacterEditorModal: React.FC<Props> = ({
     const clean = term.trim();
     if (!clean) return;
     setSearching(true);
-    setStatusMsg(`Buscando fotos de "${clean}"...`);
+    setStatusMsg(`Buscando no Google Imagens por "${clean}"...`);
     try {
       const items = await searchCharacterImagesOnline(clean);
       setResults(items);
       if (items.length > 0 && !imageUrl) {
-        void getCorsSafeAvatarCanvas(items[0].fullUrl);
-        setImageUrl(items[0].fullUrl);
+        const verified = await resolveBestDisplayUrl(items[0]);
+        setImageUrl(verified);
       }
       setStatusMsg(
         items.length > 0
-          ? `${items.length} fotos encontradas! Toque em qualquer uma para trocar.`
+          ? `${items.length} fotos do Google Imagens! Toque em qualquer uma para trocar.`
           : 'Nenhuma imagem encontrada com esse termo. Tente outro nome ou suba da galeria.'
       );
     } catch {
@@ -95,13 +96,13 @@ export const CharacterEditorModal: React.FC<Props> = ({
   };
 
   const applyOnlineImage = async (item: OnlineImageItem) => {
-    setStatusMsg(`Importando "${item.title}"...`);
-    await getCorsSafeAvatarCanvas(item.fullUrl);
-    setImageUrl(item.fullUrl);
+    setStatusMsg(`Importando foto do Google...`);
+    const verified = await resolveBestDisplayUrl(item);
+    setImageUrl(verified);
     setCropZoom(1);
     setCropX(0);
     setCropY(0);
-    setStatusMsg(`Imagem aplicada! Ajuste o zoom se quiser focar no rosto.`);
+    setStatusMsg(`Foto do Google aplicada! Ajuste o zoom se quiser focar no rosto.`);
   };
 
   const applyDirectUrl = async () => {
@@ -284,7 +285,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
                     : 'bg-[#141D2D] text-slate-300 border-slate-700 hover:bg-slate-800'
                 }`}
               >
-                <Search className="w-4 h-4" /> Pesquisar Imagem no App
+                <Search className="w-4 h-4" /> Google Imagens (no App)
               </button>
               <button
                 type="button"

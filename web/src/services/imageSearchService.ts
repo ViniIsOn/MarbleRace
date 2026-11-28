@@ -4,7 +4,7 @@ import { CharacterPreset } from '../types';
 export interface OnlineImageItem {
   id: string;
   title: string;
-  source: 'Wikipedia' | 'Anime/Games' | 'Heróis/Filmes' | 'Commons' | 'Cinema/TV';
+  source: 'Google' | 'Anime/Games' | 'Heróis/Filmes' | 'Wikipedia';
   thumbUrl: string;
   fullUrl: string;
 }
@@ -12,6 +12,7 @@ export interface OnlineImageItem {
 const portraitUrlCache = new Map<string, string>();
 const cleanCanvasCache = new Map<string, HTMLCanvasElement>();
 const inflightCanvasLoads = new Map<string, Promise<HTMLCanvasElement | null>>();
+const gstaticFallbackByUrl = new Map<string, string>();
 
 function normalizeKey(raw: string): string {
   return raw
@@ -24,323 +25,259 @@ function normalizeKey(raw: string): string {
 }
 
 /**
- * Exact disambiguated English Wikipedia / API character titles.
- * Every entry points to the CHARACTER page — NEVER a TV show logo or disambiguation page!
+ * Rich Google Images search queries for famous/ambiguous characters so "Tom", "McQueen",
+ * "Flash", "Steve", "Woody", "Bob Esponja", etc. ALWAYS return 100% in-context character portraits!
  */
-const EXACT_PT_EN_MAP: Record<string, string> = {
+const GOOGLE_CONTEXT_QUERY: Record<string, string> = {
   // Cartoons
-  'bob esponja': 'SpongeBob SquarePants (character)',
-  'spongebob': 'SpongeBob SquarePants (character)',
-  'patrick': 'Patrick Star',
-  'patrick estrela': 'Patrick Star',
-  'lula molusco': 'Squidward Tentacles',
-  'seu sirigueijo': 'Mr. Krabs',
-  'mickey': 'Mickey Mouse',
-  'mickey mouse': 'Mickey Mouse',
-  'pato donald': 'Donald Duck',
-  'pateta': 'Goofy',
-  'pernalonga': 'Bugs Bunny',
-  'patolino': 'Daffy Duck',
-  'tom': 'Tom Cat',
-  'jerry': 'Jerry Mouse',
-  'scooby doo': 'Scooby-Doo (character)',
-  'ben 10': 'Ben Tennyson',
-  'finn': 'Finn the Human',
-  'jake': 'Jake the Dog',
-  'gumball': 'Gumball Watterson',
-  'darwin': 'Darwin Watterson',
-  'pica pau': 'Woody Woodpecker',
-  'homer': 'Homer Simpson',
-  'homer simpson': 'Homer Simpson',
-  'bart': 'Bart Simpson',
-  'bart simpson': 'Bart Simpson',
-  'rick': 'Rick Sanchez',
-  'rick sanchez': 'Rick Sanchez',
-  'morty': 'Morty Smith',
-  'morty smith': 'Morty Smith',
-  'florzinha': 'Blossom (The Powerpuff Girls)',
-  'docinho': 'Buttercup (The Powerpuff Girls)',
-  'lindinha': 'Bubbles (The Powerpuff Girls)',
-  'aang': 'Aang',
-  'avatar aang': 'Aang',
-  'mordecai': 'Mordecai (Regular Show)',
-  'rigby': 'Rigby (Regular Show)',
-  'steven universo': 'Steven Universe (character)',
-  'popeye': 'Popeye',
-  'pantera cor de rosa': 'Pink Panther (character)',
-  'chaves': 'El Chavo (character)',
-  'quico': 'Quico',
-  'seu madruga': 'Don Ramón',
+  'bob esponja': 'Bob Esponja SpongeBob SquarePants personagem oficial',
+  spongebob: 'SpongeBob SquarePants character official art',
+  patrick: 'Patrick Estrela SpongeBob character official',
+  'patrick estrela': 'Patrick Estrela SpongeBob character official',
+  'lula molusco': 'Lula Molusco Squidward SpongeBob character',
+  mickey: 'Mickey Mouse Disney character official render',
+  'mickey mouse': 'Mickey Mouse Disney character official render',
+  'pato donald': 'Donald Duck Disney character official render',
+  pernalonga: 'Pernalonga Bugs Bunny Looney Tunes character',
+  patolino: 'Patolino Daffy Duck Looney Tunes character',
+  tom: 'Tom Cat Tom and Jerry cartoon character',
+  jerry: 'Jerry Mouse Tom and Jerry cartoon character',
+  'scooby doo': 'Scooby-Doo cartoon character official',
+  'ben 10': 'Ben 10 Ben Tennyson Cartoon Network personagem',
+  finn: 'Finn the Human Adventure Time character',
+  jake: 'Jake the Dog Adventure Time character',
+  gumball: 'Gumball Watterson Amazing World of Gumball character',
+  darwin: 'Darwin Watterson Amazing World of Gumball character',
+  'pica pau': 'Pica-Pau Woody Woodpecker cartoon character',
+  homer: 'Homer Simpson The Simpsons character official',
+  'homer simpson': 'Homer Simpson The Simpsons character official',
+  bart: 'Bart Simpson The Simpsons character official',
+  'bart simpson': 'Bart Simpson The Simpsons character official',
+  'rick sanchez': 'Rick Sanchez Rick and Morty character',
+  'morty smith': 'Morty Smith Rick and Morty character',
+  florzinha: 'Blossom Powerpuff Girls Florzinha character',
+  docinho: 'Buttercup Powerpuff Girls Docinho character',
+  lindinha: 'Bubbles Powerpuff Girls Lindinha character',
+  coragem: 'Coragem o Cao Covarde Courage the Cowardly Dog character',
+  'avatar aang': 'Aang Avatar The Last Airbender character',
+  aang: 'Aang Avatar The Last Airbender character',
+  mordecai: 'Mordecai Regular Show character',
+  rigby: 'Rigby Regular Show character',
+  'steven universo': 'Steven Universe cartoon character',
+  popeye: 'Popeye cartoon character official',
+  'pantera cor de rosa': 'Pink Panther cartoon character',
+  chaves: 'Chaves personagem Roberto Gomez Bolanos rosto',
+  'seu madruga': 'Seu Madruga Don Ramon Chaves personagem',
+  quico: 'Quico Kiko Chaves personagem',
+  monica: 'Monica Turma da Monica personagem Mauricio de Sousa',
+  cebolinha: 'Cebolinha Turma da Monica personagem',
+  cascao: 'Cascao Turma da Monica personagem',
+  magali: 'Magali Turma da Monica personagem',
 
   // Games
-  'mario': 'Mario',
-  'super mario': 'Mario',
-  'luigi': 'Luigi',
-  'bowser': 'Bowser',
-  'yoshi': 'Yoshi',
-  'peach': 'Princess Peach',
-  'princesa peach': 'Princess Peach',
-  'sonic': 'Sonic the Hedgehog (character)',
-  'shadow': 'Shadow the Hedgehog',
-  'tails': 'Tails (Sonic the Hedgehog)',
-  'knuckles': 'Knuckles the Echidna',
-  'link': 'Link (The Legend of Zelda)',
-  'zelda': 'Princess Zelda',
-  'kratos': 'Kratos (God of War)',
-  'steve': 'Steve (Minecraft)',
-  'steve (minecraft)': 'Steve (Minecraft)',
-  'creeper': 'Creeper (Minecraft)',
-  'pac man': 'Pac-Man',
-  'mega man': 'Mega Man (character)',
-  'ryu': 'Ryu (Street Fighter)',
-  'chun li': 'Chun-Li',
-  'scorpion': 'Scorpion (Mortal Kombat)',
-  'sub zero': 'Sub-Zero (Mortal Kombat)',
-  'crash': 'Crash Bandicoot (character)',
-  'crash bandicoot': 'Crash Bandicoot (character)',
-  'kirby': 'Kirby (character)',
-  'donkey kong': 'Donkey Kong (character)',
-  'master chief': 'Master Chief (Halo)',
-  'lara croft': 'Lara Croft',
-  'cj': 'Carl Johnson (Grand Theft Auto)',
-  'cj (gta)': 'Carl Johnson (Grand Theft Auto)',
-  'leon kennedy': 'Leon S. Kennedy',
-  'sans': 'Sans (Undertale)',
-  'cuphead': 'Cuphead (character)',
+  mario: 'Super Mario Nintendo character official 3D render',
+  'super mario': 'Super Mario Nintendo character official 3D render',
+  luigi: 'Luigi Super Mario Nintendo character official render',
+  bowser: 'Bowser Super Mario Nintendo character official render',
+  yoshi: 'Yoshi Super Mario Nintendo character official render',
+  'princesa peach': 'Princess Peach Super Mario official render',
+  sonic: 'Sonic the Hedgehog Sega character official render',
+  shadow: 'Shadow the Hedgehog Sonic character official render',
+  tails: 'Miles Tails Prower Sonic character official render',
+  knuckles: 'Knuckles the Echidna Sonic character official render',
+  pikachu: 'Pikachu Pokemon official artwork',
+  charizard: 'Charizard Pokemon official artwork',
+  mewtwo: 'Mewtwo Pokemon official artwork',
+  link: 'Link Legend of Zelda Nintendo character art',
+  kratos: 'Kratos God of War PlayStation character portrait',
+  steve: 'Steve Minecraft character official render',
+  'steve (minecraft)': 'Steve Minecraft character official render',
+  creeper: 'Creeper Minecraft official render',
+  'pac man': 'Pac-Man Namco character official render',
+  'mega man': 'Mega Man Capcom character official art',
+  ryu: 'Ryu Street Fighter Capcom character portrait',
+  'chun li': 'Chun-Li Street Fighter Capcom character portrait',
+  scorpion: 'Scorpion Mortal Kombat character portrait',
+  'sub zero': 'Sub-Zero Mortal Kombat character portrait',
+  'crash bandicoot': 'Crash Bandicoot character official render',
+  kirby: 'Kirby Nintendo character official render',
+  'donkey kong': 'Donkey Kong Nintendo character official render',
+  'master chief': 'Master Chief Halo character portrait',
+  'lara croft': 'Lara Croft Tomb Raider character portrait',
+  'cj (gta)': 'Carl Johnson CJ GTA San Andreas character',
+  'leon kennedy': 'Leon S Kennedy Resident Evil character portrait',
+  sans: 'Sans Undertale character sprite art',
+  cuphead: 'Cuphead game character official art',
 
   // Movies & 3D Animation
-  'shrek': 'Shrek (character)',
-  'burro': 'Donkey (Shrek)',
-  'burro (shrek)': 'Donkey (Shrek)',
-  'gato de botas': 'Puss in Boots (Shrek)',
-  'mcqueen': 'Lightning McQueen',
-  'relampago mcqueen': 'Lightning McQueen',
-  'woody': 'Sheriff Woody',
-  'buzz': 'Buzz Lightyear',
-  'buzz lightyear': 'Buzz Lightyear',
-  'stitch': 'Stitch (Lilo & Stitch)',
-  'simba': 'Simba',
-  'elsa': 'Elsa (Frozen)',
-  'po': 'Po (Kung Fu Panda)',
-  'po (kung fu panda)': 'Po (Kung Fu Panda)',
-  'kung fu panda': 'Po (Kung Fu Panda)',
-  'banguela': 'Toothless (How to Train Your Dragon)',
-  'minion': 'Minions (Despicable Me)',
-  'minions': 'Minions (Despicable Me)',
-  'darth vader': 'Darth Vader',
-  'yoda': 'Yoda',
-  'luke skywalker': 'Luke Skywalker',
-  'harry potter': 'Harry Potter (character)',
-  'jack sparrow': 'Jack Sparrow',
-  'godzilla': 'Godzilla',
-  'king kong': 'King Kong',
-  'optimus prime': 'Optimus Prime',
-  'bumblebee': 'Bumblebee (Transformers)',
-
-  // Heroes & Villains
-  'homem aranha': 'Spider-Man',
-  'spider man': 'Spider-Man',
-  'homem de ferro': 'Iron Man',
-  'iron man': 'Iron Man',
-  'capitao america': 'Captain America',
-  'thor': 'Thor (Marvel Comics)',
-  'hulk': 'Hulk',
-  'wolverine': 'Wolverine (character)',
-  'deadpool': 'Deadpool',
-  'venom': 'Venom (character)',
-  'thanos': 'Thanos',
-  'pantera negra': 'Black Panther (character)',
-  'batman': 'Batman',
-  'superman': 'Superman',
-  'flash': 'Flash (DC Comics character)',
-  'mulher maravilha': 'Wonder Woman',
-  'coringa': 'Joker (character)',
-  'arlequina': 'Harley Quinn',
-  'invencivel': 'Invincible (character)',
-  'omni man': 'Omni-Man',
+  shrek: 'Shrek DreamWorks character portrait official',
+  'burro (shrek)': 'Donkey Burro Shrek DreamWorks character',
+  'gato de botas': 'Puss in Boots Gato de Botas Shrek DreamWorks character',
+  mcqueen: 'Lightning McQueen Relampago McQueen Disney Pixar Cars render',
+  'relampago mcqueen': 'Lightning McQueen Relampago McQueen Disney Pixar Cars render',
+  woody: 'Sheriff Woody Toy Story Disney Pixar character render',
+  'buzz lightyear': 'Buzz Lightyear Toy Story Disney Pixar character render',
+  stitch: 'Stitch Lilo and Stitch Disney character official',
+  simba: 'Simba The Lion King Disney character official',
+  elsa: 'Elsa Frozen Disney character portrait official',
+  'po (kung fu panda)': 'Po Kung Fu Panda DreamWorks character official',
+  po: 'Po Kung Fu Panda DreamWorks character official',
+  banguela: 'Toothless Banguela How to Train Your Dragon character',
+  minion: 'Minion Bob Stuart Despicable Me character render',
+  'darth vader': 'Darth Vader Star Wars character portrait',
+  yoda: 'Yoda Star Wars character portrait',
+  'luke skywalker': 'Luke Skywalker Star Wars character portrait',
+  'harry potter': 'Harry Potter Daniel Radcliffe character portrait',
+  'jack sparrow': 'Captain Jack Sparrow Pirates of the Caribbean portrait',
+  godzilla: 'Godzilla MonsterVerse character portrait',
+  'king kong': 'King Kong MonsterVerse character portrait',
+  'optimus prime': 'Optimus Prime Transformers character render',
+  bumblebee: 'Bumblebee Transformers character render',
+  'blu (rio)': 'Blu arara azul Rio filme character',
 
   // Anime
-  'goku': 'Goku',
-  'son goku': 'Goku',
-  'vegeta': 'Vegeta',
-  'freeza': 'Frieza',
-  'broly': 'Broly',
-  'gohan': 'Gohan',
-  'naruto': 'Naruto Uzumaki',
-  'sasuke': 'Sasuke Uchiha',
-  'kakashi': 'Kakashi Hatake',
-  'itachi': 'Itachi Uchiha',
-  'luffy': 'Monkey D. Luffy',
-  'zoro': 'Roronoa Zoro',
-  'sanji': 'Sanji (One Piece)',
-  'saitama': 'Saitama (One-Punch Man)',
-  'gojo': 'Satoru Gojo',
-  'gojo satoru': 'Satoru Gojo',
-  'sukuna': 'Ryomen Sukuna',
-  'tanjiro': 'Tanjiro Kamado',
-  'nezuko': 'Nezuko Kamado',
-  'ichigo': 'Ichigo Kurosaki',
-  'eren': 'Eren Yeager',
-  'eren yeager': 'Eren Yeager',
-  'levi': 'Levi Ackerman',
-  'levi ackerman': 'Levi Ackerman',
-  'deku': 'Izuku Midoriya',
-  'deku (midoriya)': 'Izuku Midoriya',
-  'midoriya': 'Izuku Midoriya',
-  'gon': 'Gon Freecss',
-  'gon freecss': 'Gon Freecss',
-  'killua': 'Killua Zoldyck',
-  'light yagami': 'Light Yagami',
-  'jotaro': 'Jotaro Kujo',
-  'jotaro kujo': 'Jotaro Kujo',
-  'ash': 'Ash Ketchum',
-  'ash ketchum': 'Ash Ketchum',
+  goku: 'Son Goku Dragon Ball Super anime character official art',
+  vegeta: 'Vegeta Dragon Ball Super anime character official art',
+  freeza: 'Frieza Freeza Dragon Ball anime character official',
+  broly: 'Broly Dragon Ball Super anime character official',
+  naruto: 'Naruto Uzumaki anime character official portrait',
+  sasuke: 'Sasuke Uchiha Naruto anime character official portrait',
+  kakashi: 'Kakashi Hatake Naruto anime character portrait',
+  itachi: 'Itachi Uchiha Naruto anime character portrait',
+  luffy: 'Monkey D Luffy One Piece anime character official portrait',
+  zoro: 'Roronoa Zoro One Piece anime character official portrait',
+  sanji: 'Vinsmoke Sanji One Piece anime character portrait',
+  saitama: 'Saitama One Punch Man anime character portrait',
+  gojo: 'Satoru Gojo Jujutsu Kaisen anime character portrait',
+  'gojo satoru': 'Satoru Gojo Jujutsu Kaisen anime character portrait',
+  sukuna: 'Ryomen Sukuna Jujutsu Kaisen anime character portrait',
+  tanjiro: 'Tanjiro Kamado Demon Slayer anime character portrait',
+  nezuko: 'Nezuko Kamado Demon Slayer anime character portrait',
+  ichigo: 'Ichigo Kurosaki Bleach anime character portrait',
+  'eren yeager': 'Eren Yeager Attack on Titan anime character portrait',
+  'levi ackerman': 'Levi Ackerman Attack on Titan anime character portrait',
+  'deku (midoriya)': 'Izuku Midoriya Deku My Hero Academia character portrait',
+  deku: 'Izuku Midoriya Deku My Hero Academia character portrait',
+  'gon freecss': 'Gon Freecss Hunter x Hunter anime character portrait',
+  killua: 'Killua Zoldyck Hunter x Hunter anime character portrait',
+  'light yagami': 'Light Yagami Death Note anime character portrait',
+  'jotaro kujo': 'Jotaro Kujo JoJo anime character portrait',
+
+  // Heroes & Villains
+  'homem aranha': 'Spider-Man Homem Aranha Marvel character portrait',
+  'homem de ferro': 'Iron Man Homem de Ferro Marvel character portrait',
+  'capitao america': 'Captain America Marvel character portrait',
+  thor: 'Thor Marvel superhero character portrait',
+  hulk: 'Hulk Marvel superhero character portrait',
+  wolverine: 'Wolverine Marvel X-Men character portrait',
+  deadpool: 'Deadpool Marvel superhero character portrait',
+  venom: 'Venom Marvel character portrait',
+  thanos: 'Thanos Marvel character portrait',
+  batman: 'Batman DC Comics superhero character portrait',
+  superman: 'Superman DC Comics superhero character portrait',
+  flash: 'The Flash Barry Allen DC superhero portrait',
+  'mulher maravilha': 'Wonder Woman DC superhero portrait',
+  coringa: 'Joker Coringa DC Comics character portrait',
+  invencivel: 'Invincible Mark Grayson comic animated character portrait',
+  'omni man': 'Omni-Man Invincible character portrait',
 };
 
-/**
- * Exact Pokémon Official HD Artwork IDs (PokeAPI GitHub CDN, 100% CORS).
- */
+// Emergency backup exact CDNs ONLY if all Google CORS relays are blocked on a restricted firewall
 const POKEMON_IDS: Record<string, number> = {
   bulbasaur: 1,
   charmander: 4,
   charizard: 6,
   squirtle: 7,
-  blastoise: 9,
   pikachu: 25,
-  raichu: 26,
-  jigglypuff: 39,
-  meowth: 52,
-  psyduck: 54,
-  machamp: 68,
   gengar: 94,
   eevee: 133,
   snorlax: 143,
-  dragonite: 149,
   mewtwo: 150,
-  mew: 151,
-  lugia: 249,
-  rayquaza: 384,
   lucario: 448,
   greninja: 658,
 };
 
-/**
- * Verified canonical Superhero portraits (jsDelivr CDN, 100% CORS).
- * Exact full-key lookup ONLY — zero substring matching so "goku" or "bob esponja" NEVER match 1-letter heroes!
- */
-const EXACT_HERO_SLUGS: Record<string, { title: string; slug: string }> = {
-  'homem aranha': { title: 'Spider-Man', slug: '620-spider-man.jpg' },
-  'spider man': { title: 'Spider-Man', slug: '620-spider-man.jpg' },
-  'spiderman': { title: 'Spider-Man', slug: '620-spider-man.jpg' },
-  'batman': { title: 'Batman', slug: '70-batman.jpg' },
-  'homem de ferro': { title: 'Iron Man', slug: '346-iron-man.jpg' },
-  'iron man': { title: 'Iron Man', slug: '346-iron-man.jpg' },
-  'superman': { title: 'Superman', slug: '644-superman.jpg' },
-  'deadpool': { title: 'Deadpool', slug: '213-deadpool.jpg' },
-  'wolverine': { title: 'Wolverine', slug: '717-wolverine.jpg' },
-  'hulk': { title: 'Hulk', slug: '332-hulk.jpg' },
-  'thor': { title: 'Thor', slug: '659-thor.jpg' },
-  'capitao america': { title: 'Captain America', slug: '149-captain-america.jpg' },
-  'captain america': { title: 'Captain America', slug: '149-captain-america.jpg' },
-  'mulher maravilha': { title: 'Wonder Woman', slug: '720-wonder-woman.jpg' },
-  'wonder woman': { title: 'Wonder Woman', slug: '720-wonder-woman.jpg' },
-  'flash': { title: 'The Flash', slug: '265-flash-ii.jpg' },
-  'the flash': { title: 'The Flash', slug: '265-flash-ii.jpg' },
-  'coringa': { title: 'Joker', slug: '370-joker.jpg' },
-  'joker': { title: 'Joker', slug: '370-joker.jpg' },
-  'arlequina': { title: 'Harley Quinn', slug: '309-harley-quinn.jpg' },
-  'harley quinn': { title: 'Harley Quinn', slug: '309-harley-quinn.jpg' },
-  'venom': { title: 'Venom', slug: '687-venom.jpg' },
-  'thanos': { title: 'Thanos', slug: '655-thanos.jpg' },
-  'pantera negra': { title: 'Black Panther', slug: '106-black-panther.jpg' },
-  'black panther': { title: 'Black Panther', slug: '106-black-panther.jpg' },
-  'doutor estranho': { title: 'Doctor Strange', slug: '226-doctor-strange.jpg' },
-  'doctor strange': { title: 'Doctor Strange', slug: '226-doctor-strange.jpg' },
-  'darth vader': { title: 'Darth Vader', slug: '208-darth-vader.jpg' },
-  'yoda': { title: 'Yoda', slug: '729-yoda.jpg' },
-  'luke skywalker': { title: 'Luke Skywalker', slug: '418-luke-skywalker.jpg' },
-  'godzilla': { title: 'Godzilla', slug: '287-godzilla.jpg' },
-  'king kong': { title: 'King Kong', slug: '391-king-kong.jpg' },
-  'optimus prime': { title: 'Optimus Prime', slug: '502-optimus-prime.jpg' },
-  'bumblebee': { title: 'Bumblebee', slug: '140-bumblebee.jpg' },
-  'kratos': { title: 'Kratos', slug: '396-kratos.jpg' },
-  'master chief': { title: 'Master Chief', slug: '437-master-chief.jpg' },
-  'lara croft': { title: 'Lara Croft', slug: '401-lara-croft.jpg' },
-};
-
-/**
- * Exact MyAnimeList (Jikan v4) character queries for anime characters.
- */
-const EXACT_ANIME_QUERY: Record<string, string> = {
-  goku: 'Son Goku',
-  'son goku': 'Son Goku',
-  vegeta: 'Vegeta',
-  freeza: 'Frieza',
-  frieza: 'Frieza',
-  broly: 'Broly',
-  gohan: 'Son Gohan',
-  piccolo: 'Piccolo',
-  naruto: 'Naruto Uzumaki',
-  'naruto uzumaki': 'Naruto Uzumaki',
-  sasuke: 'Sasuke Uchiha',
-  'sasuke uchiha': 'Sasuke Uchiha',
-  kakashi: 'Kakashi Hatake',
-  itachi: 'Itachi Uchiha',
-  madara: 'Madara Uchiha',
-  luffy: 'Monkey D. Luffy',
-  'monkey d. luffy': 'Monkey D. Luffy',
-  zoro: 'Roronoa Zoro',
-  'roronoa zoro': 'Roronoa Zoro',
-  sanji: 'Sanji',
-  saitama: 'Saitama',
-  gojo: 'Satoru Gojo',
-  'gojo satoru': 'Satoru Gojo',
-  'satoru gojo': 'Satoru Gojo',
-  sukuna: 'Ryomen Sukuna',
-  tanjiro: 'Tanjiro Kamado',
-  'tanjiro kamado': 'Tanjiro Kamado',
-  nezuko: 'Nezuko Kamado',
-  zenitsu: 'Zenitsu Agatsuma',
-  ichigo: 'Ichigo Kurosaki',
-  eren: 'Eren Yeager',
-  'eren yeager': 'Eren Yeager',
-  levi: 'Levi',
-  'levi ackerman': 'Levi',
-  deku: 'Izuku Midoriya',
-  'deku (midoriya)': 'Izuku Midoriya',
-  midoriya: 'Izuku Midoriya',
-  bakugo: 'Katsuki Bakugou',
-  gon: 'Gon Freecss',
-  'gon freecss': 'Gon Freecss',
-  killua: 'Killua Zoldyck',
-  'light yagami': 'Light Yagami',
-  jotaro: 'Jotaro Kujo',
-  'jotaro kujo': 'Jotaro Kujo',
-  dio: 'Dio Brando',
-  'ash ketchum': 'Satoshi',
+const EXACT_HERO_SLUGS: Record<string, string> = {
+  'homem aranha': '620-spider-man.jpg',
+  batman: '70-batman.jpg',
+  'homem de ferro': '346-iron-man.jpg',
+  superman: '644-superman.jpg',
+  deadpool: '213-deadpool.jpg',
+  wolverine: '717-wolverine.jpg',
+  hulk: '332-hulk.jpg',
+  thor: '659-thor.jpg',
+  'capitao america': '149-captain-america.jpg',
+  'mulher maravilha': '720-wonder-woman.jpg',
+  flash: '265-flash-ii.jpg',
+  coringa: '370-joker.jpg',
+  venom: '687-venom.jpg',
+  thanos: '655-thanos.jpg',
+  'darth vader': '208-darth-vader.jpg',
+  yoda: '729-yoda.jpg',
 };
 
 export function resolveEnglishQuery(raw: string): string {
   const norm = normalizeKey(raw);
-  if (EXACT_PT_EN_MAP[norm]) return EXACT_PT_EN_MAP[norm];
-  const catalogHit = CHARACTER_CATALOG.find((c) => normalizeKey(c.name) === norm);
-  if (catalogHit?.wikiEn) return catalogHit.wikiEn;
+  if (GOOGLE_CONTEXT_QUERY[norm]) return GOOGLE_CONTEXT_QUERY[norm];
+  const preset = CHARACTER_CATALOG.find((c) => normalizeKey(c.name) === norm);
+  if (preset) {
+    return `${preset.name} ${preset.franchise} character`;
+  }
   return raw.trim();
 }
 
-function isLogoOrBadFilename(url: string): boolean {
-  const lower = url.toLowerCase();
+function isUnwantedDomainOrLogo(url: string): boolean {
+  const u = url.toLowerCase();
+  if (u.endsWith('.svg')) return true;
+  // Video screenshots (16:9 clickbait scenes with low context inside marbles)
+  if (
+    u.includes('ytimg.com') ||
+    u.includes('youtube.com') ||
+    u.includes('tiktokcdn') ||
+    u.includes('tiktok.com') ||
+    u.includes('dailymotion.com') ||
+    u.includes('vimeo.com')
+  ) {
+    return true;
+  }
+  // E-commerce merchandise (cake toppers, mugs, t-shirts, party balloons)
+  if (
+    u.includes('mlstatic.com') ||
+    u.includes('mercadolivre') ||
+    u.includes('elo7.com') ||
+    u.includes('susercontent.com') ||
+    u.includes('shopee') ||
+    u.includes('alicdn.com') ||
+    u.includes('aliexpress') ||
+    u.includes('ltwebstatic.com') ||
+    u.includes('shein') ||
+    u.includes('magazineluiza') ||
+    u.includes('americanas.com') ||
+    u.includes('enjoei.com')
+  ) {
+    return true;
+  }
+  // Watermarked stock sites & login walls
+  if (
+    u.includes('shutterstock.') ||
+    u.includes('gettyimages.') ||
+    u.includes('istockphoto.') ||
+    u.includes('depositphotos.') ||
+    u.includes('123rf.') ||
+    u.includes('dreamstime.') ||
+    u.includes('alamy.') ||
+    u.includes('lookaside.fbsbx.com') ||
+    u.includes('instagram.com')
+  ) {
+    return true;
+  }
   return (
-    lower.includes('logo') ||
-    lower.includes('wordmark') ||
-    lower.includes('title_card') ||
-    lower.includes('symbol') ||
-    lower.includes('emblem') ||
-    lower.includes('flag_of') ||
-    lower.includes('commons-logo') ||
-    lower.includes('question_book') ||
-    lower.includes('disambig') ||
-    lower.endsWith('.svg')
+    u.includes('google.com/') ||
+    u.includes('googleapis.com/') ||
+    u.includes('googleusercontent.com/a/') ||
+    u.includes('wordmark') ||
+    u.includes('title_card') ||
+    u.includes('commons-logo')
   );
 }
 
@@ -357,10 +294,6 @@ function unwrapProxyUrl(url: string): string {
   return url;
 }
 
-/**
- * Preserves aspect ratio AND PNG alpha transparency (`output=png`) so character cutouts
- * (Mario, Sonic, SpongeBob, Mickey, McQueen, Pikachu) never turn solid black!
- */
 function withCorsProxy(url: string, host = 'https://wsrv.nl'): string {
   if (!url || url.startsWith('data:') || url.startsWith('blob:')) return url;
   const raw = unwrapProxyUrl(url);
@@ -375,7 +308,7 @@ function tryLoadImageElement(src: string, useCors: boolean): Promise<HTMLImageEl
     }
     const timer = window.setTimeout(() => {
       reject(new Error('Image timeout'));
-    }, 8500);
+    }, 6500);
     img.onload = () => {
       window.clearTimeout(timer);
       if (img.naturalWidth > 8 && img.naturalHeight > 8) resolve(img);
@@ -389,18 +322,10 @@ function tryLoadImageElement(src: string, useCors: boolean): Promise<HTMLImageEl
   });
 }
 
-/**
- * Smart portrait framing:
- * - Transparent cutout PNGs (Mario, Sonic, SpongeBob, Pikachu, McQueen) are cleanly framed
- *   over a crisp `#F8FAFC` sticker white backdrop so ears, hats, spikes, and wheels never clip or turn black!
- * - Opaque rectangular portraits (MyAnimeList anime art, Marvel/DC comic portraits) get a
- *   top-biased cover crop directly onto the character's head & face!
- */
 function drawFramedPortraitToCanvas(img: HTMLImageElement, size = 256): HTMLCanvasElement | null {
   const sw = img.naturalWidth;
   const sh = img.naturalHeight;
 
-  // Inspect corners on a tiny probe canvas to detect transparent cutout PNGs
   const probe = document.createElement('canvas');
   probe.width = 16;
   probe.height = 16;
@@ -408,10 +333,8 @@ function drawFramedPortraitToCanvas(img: HTMLImageElement, size = 256): HTMLCanv
   let hasTransparentBg = false;
   if (pctx) {
     pctx.drawImage(img, 0, 0, 16, 16);
-    const data = pctx.getImageData(0, 0, 16, 16).data; // also verifies CORS untainted!
-    const tlAlpha = data[3];
-    const trAlpha = data[15 * 4 + 3];
-    hasTransparentBg = tlAlpha < 40 || trAlpha < 40;
+    const data = pctx.getImageData(0, 0, 16, 16).data; // Verifies CORS untainted
+    hasTransparentBg = data[3] < 40 || data[15 * 4 + 3] < 40;
   }
 
   const canvas = document.createElement('canvas');
@@ -420,31 +343,23 @@ function drawFramedPortraitToCanvas(img: HTMLImageElement, size = 256): HTMLCanv
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // Crisp bright sticker backdrop so dark outlines/hair/ears pop cleanly inside every marble!
   ctx.fillStyle = '#F8FAFC';
   ctx.fillRect(0, 0, size, size);
 
   if (hasTransparentBg) {
     if (sh > sw * 1.38) {
-      // Tall standing cutout (Goku, Luigi, Woody): frame upper 72% (head & chest) cleanly
       const cropH = Math.max(sw, Math.round(sh * 0.72));
-      const scale = (size * 0.90) / Math.max(sw, cropH);
+      const scale = (size * 0.9) / Math.max(sw, cropH);
       const dw = sw * scale;
       const dh = cropH * scale;
-      const dx = (size - dw) * 0.5;
-      const dy = (size - dh) * 0.5;
-      ctx.drawImage(img, 0, 0, sw, cropH, dx, dy, dw, dh);
+      ctx.drawImage(img, 0, 0, sw, cropH, (size - dw) * 0.5, (size - dh) * 0.5, dw, dh);
     } else {
-      // Wide/square character cutout (McQueen, Pikachu, SpongeBob, Sonic, Mickey): contain cleanly!
       const scale = (size * 0.88) / Math.max(sw, sh);
       const dw = sw * scale;
       const dh = sh * scale;
-      const dx = (size - dw) * 0.5;
-      const dy = (size - dh) * 0.5;
-      ctx.drawImage(img, dx, dy, dw, dh);
+      ctx.drawImage(img, (size - dw) * 0.5, (size - dh) * 0.5, dw, dh);
     }
   } else {
-    // Opaque rectangular portrait (Anime / Superhero comic art): top-biased cover crop onto face!
     const scale = Math.max(size / sw, size / sh);
     const dw = sw * scale;
     const dh = sh * scale;
@@ -453,11 +368,15 @@ function drawFramedPortraitToCanvas(img: HTMLImageElement, size = 256): HTMLCanv
     ctx.drawImage(img, dx, dy, dw, dh);
   }
 
-  // Final untainted verification
   ctx.getImageData(0, 0, 1, 1);
   return canvas;
 }
 
+/**
+ * Loads any image URL onto an untainted 256x256 HTMLCanvasElement.
+ * If a Google Image's origin server blocks hotlinking, automatically falls back
+ * to its paired `encrypted-tbn0.gstatic.com` Google CDN copy!
+ */
 export async function getCorsSafeAvatarCanvas(url?: string): Promise<HTMLCanvasElement | null> {
   if (!url) return null;
   const cached = cleanCanvasCache.get(url);
@@ -468,14 +387,22 @@ export async function getCorsSafeAvatarCanvas(url?: string): Promise<HTMLCanvasE
 
   const task = (async (): Promise<HTMLCanvasElement | null> => {
     const raw = unwrapProxyUrl(url);
+    const gstaticFallback = gstaticFallbackByUrl.get(url) || gstaticFallbackByUrl.get(raw);
+
     const candidates =
       url.startsWith('data:') || url.startsWith('blob:')
         ? [url]
         : Array.from(
             new Set([
-              raw,
               withCorsProxy(raw, 'https://wsrv.nl'),
               withCorsProxy(raw, 'https://images.weserv.nl'),
+              raw,
+              ...(gstaticFallback
+                ? [
+                    withCorsProxy(gstaticFallback, 'https://wsrv.nl'),
+                    withCorsProxy(gstaticFallback, 'https://images.weserv.nl'),
+                  ]
+                : []),
             ])
           );
 
@@ -488,7 +415,7 @@ export async function getCorsSafeAvatarCanvas(url?: string): Promise<HTMLCanvasE
         cleanCanvasCache.set(raw, canvas);
         return canvas;
       } catch {
-        // Try next mirror
+        // Try next mirror or gstatic fallback
       }
     }
     return null;
@@ -510,99 +437,218 @@ export function getCachedAvatarCanvasSync(url?: string): HTMLCanvasElement | nul
   return null;
 }
 
-async function fetchJsonWithTimeout(url: string, timeoutMs = 6500): Promise<any> {
+// Smooth concurrency limiter (max 3 simultaneous Google HTML relay requests)
+let activeGoogleFetches = 0;
+const googleQueue: Array<() => void> = [];
+
+async function withGoogleSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeGoogleFetches >= 3) {
+    await new Promise<void>((resolve) => googleQueue.push(resolve));
+  }
+  activeGoogleFetches++;
+  try {
+    return await fn();
+  } finally {
+    activeGoogleFetches--;
+    const next = googleQueue.shift();
+    if (next) next();
+  }
+}
+
+async function fetchTextWithTimeout(
+  url: string,
+  timeoutMs = 6000,
+  expectJsonContents = false
+): Promise<string> {
   const controller = new AbortController();
   const id = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: controller.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    if (expectJsonContents) {
+      const json = await res.json();
+      const body = String(json?.contents || '');
+      if (!body.includes('gstatic.com')) throw new Error('No Google payload');
+      return body;
+    }
+    const text = await res.text();
+    if (!text.includes('gstatic.com')) throw new Error('No Google payload');
+    return text;
   } finally {
     window.clearTimeout(id);
   }
 }
 
-function getExactCdnPortraits(rawQuery: string): OnlineImageItem[] {
-  const results: OnlineImageItem[] = [];
-  const norm = normalizeKey(rawQuery);
-  const normNoParens = normalizeKey(rawQuery.replace(/\s*\(.*?\)\s*/g, ''));
+function unescapeGoogleHtml(rawHtml: string): string {
+  return rawHtml
+    .replace(/\\u003d/g, '=')
+    .replace(/\\u0026/g, '&')
+    .replace(/\\u002f/g, '/')
+    .replace(/\\x3d/g, '=')
+    .replace(/\\x26/g, '&')
+    .replace(/\\x22/g, '"')
+    .replace(/\\\//g, '/')
+    .replace(/\\"/g, '"')
+    .replace(/&amp;/g, '&');
+}
 
-  // 1. Exact Pokémon Official Artwork (GitHub CDN, 100% CORS)
-  const pokeId = POKEMON_IDS[norm] || POKEMON_IDS[normNoParens];
+function parseGoogleImagesHtml(
+  rawHtml: string,
+  displayTitle: string,
+  strictAspectFirst: boolean
+): OnlineImageItem[] {
+  const clean = unescapeGoogleHtml(rawHtml);
+  const portraitBucket: OnlineImageItem[] = [];
+  const widerBucket: OnlineImageItem[] = [];
+  const seenThumbs = new Set<string>();
+
+  const fwdRegex =
+    /\[\s*"(https:\/\/encrypted-tbn0\.gstatic\.com\/images\?q=tbn:[^"]+)"\s*,\s*(\d+)\s*,\s*(\d+)\s*\](?:(?!https:\/\/encrypted-tbn0\.gstatic\.com).){0,180}?\[\s*"(https:\/\/(?!encrypted-tbn0\.gstatic\.com)[^"]+)"\s*,\s*(\d+)\s*,\s*(\d+)\s*\]/gs;
+
+  const revRegex =
+    /\[\s*"(https:\/\/(?!encrypted-tbn0\.gstatic\.com)[^"]+)"\s*,\s*(\d+)\s*,\s*(\d+)\s*\](?:(?!https:\/\/encrypted-tbn0\.gstatic\.com).){0,180}?\[\s*"(https:\/\/encrypted-tbn0\.gstatic\.com\/images\?q=tbn:[^"]+)"\s*,\s*(\d+)\s*,\s*(\d+)\s*\]/gs;
+
+  const collectPairs = (regex: RegExp, gstaticFirst: boolean) => {
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(clean)) !== null) {
+      const gstatic = gstaticFirst ? m[1] : m[4];
+      const thH = Number(gstaticFirst ? m[2] : m[5]);
+      const thW = Number(gstaticFirst ? m[3] : m[6]);
+      const orig = gstaticFirst ? m[4] : m[1];
+      const orH = Number(gstaticFirst ? m[5] : m[2]);
+      const orW = Number(gstaticFirst ? m[6] : m[3]);
+
+      if (thH < 90 || thW < 90 || orH < 160 || orW < 160) continue;
+      if (seenThumbs.has(gstatic) || orig.includes('gstatic.com') || isUnwantedDomainOrLogo(orig)) {
+        continue;
+      }
+      const ratio = orW / orH;
+      if (ratio > 1.95 || ratio < 0.38) continue;
+
+      seenThumbs.add(gstatic);
+      const proxiedFull = withCorsProxy(orig);
+      gstaticFallbackByUrl.set(proxiedFull, gstatic);
+      gstaticFallbackByUrl.set(orig, gstatic);
+
+      const item: OnlineImageItem = {
+        id: `google_${seenThumbs.size}_${thW}`,
+        title: displayTitle,
+        source: 'Google',
+        thumbUrl: gstatic, // Direct Google CDN thumbnail -> instant grid load!
+        fullUrl: proxiedFull,
+      };
+
+      if (ratio >= 0.52 && ratio <= 1.48) {
+        portraitBucket.push(item);
+      } else {
+        widerBucket.push(item);
+      }
+      if (portraitBucket.length >= 36) break;
+    }
+  };
+
+  collectPairs(fwdRegex, true);
+  if (portraitBucket.length + widerBucket.length < 4) {
+    collectPairs(revRegex, false);
+  }
+
+  const ordered = strictAspectFirst
+    ? [...portraitBucket, ...(portraitBucket.length === 0 ? widerBucket : [])]
+    : [...portraitBucket, ...widerBucket];
+
+  if (ordered.length >= 3) return ordered;
+
+  // Basic HTML (`gbv=1`) gstatic thumbnail extraction fallback
+  const gstaticRegex = /(https:\/\/encrypted-tbn0\.gstatic\.com\/images\?q=tbn:[A-Za-z0-9_-]+(?:&s)?)/g;
+  let gm: RegExpExecArray | null;
+  while ((gm = gstaticRegex.exec(clean)) !== null && ordered.length < 36) {
+    const gthumb = gm[1];
+    if (seenThumbs.has(gthumb)) continue;
+    seenThumbs.add(gthumb);
+    const proxied = withCorsProxy(gthumb);
+    gstaticFallbackByUrl.set(proxied, gthumb);
+    ordered.push({
+      id: `google_basic_${seenThumbs.size}`,
+      title: displayTitle,
+      source: 'Google',
+      thumbUrl: gthumb,
+      fullUrl: proxied,
+    });
+  }
+
+  return ordered;
+}
+
+/**
+ * Fetches real Google Images search results directly in the browser via multi-relay CORS racing!
+ */
+async function fetchGoogleImagesBrowser(
+  query: string,
+  displayTitle: string,
+  strictAspectFirst: boolean
+): Promise<OnlineImageItem[]> {
+  return withGoogleSlot(async () => {
+    const desktopGoogleUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch&hl=pt-BR&safe=active&ijn=0`;
+    const basicGoogleUrl = `https://www.google.com/search?q=${encodeURIComponent(query)}&tbm=isch&gbv=1&hl=pt-BR&safe=active`;
+
+    try {
+      const html = await Promise.any([
+        fetchTextWithTimeout(`https://corsproxy.io/?url=${encodeURIComponent(desktopGoogleUrl)}`, 5800, false),
+        fetchTextWithTimeout(`https://api.allorigins.win/get?url=${encodeURIComponent(desktopGoogleUrl)}`, 6200, true),
+        fetchTextWithTimeout(`https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(desktopGoogleUrl)}`, 6200, false),
+      ]);
+      const parsed = parseGoogleImagesHtml(html, displayTitle, strictAspectFirst);
+      if (parsed.length > 0) return parsed;
+    } catch {
+      // Try basic Google Images HTML (`gbv=1`)
+    }
+
+    try {
+      const basicHtml = await Promise.any([
+        fetchTextWithTimeout(`https://corsproxy.io/?url=${encodeURIComponent(basicGoogleUrl)}`, 5500, false),
+        fetchTextWithTimeout(`https://api.allorigins.win/get?url=${encodeURIComponent(basicGoogleUrl)}`, 6000, true),
+        fetchTextWithTimeout(`https://api.allorigins.win/raw?url=${encodeURIComponent(basicGoogleUrl)}`, 6000, false),
+      ]);
+      return parseGoogleImagesHtml(basicHtml, displayTitle, strictAspectFirst);
+    } catch {
+      return [];
+    }
+  });
+}
+
+async function searchEmergencyFallback(rawName: string): Promise<OnlineImageItem[]> {
+  const norm = normalizeKey(rawName);
+  const items: OnlineImageItem[] = [];
+
+  const pokeId = POKEMON_IDS[norm];
   if (pokeId) {
     const art = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/${pokeId}.png`;
-    results.push({
-      id: `poke_${pokeId}`,
-      title: rawQuery.toUpperCase(),
-      source: 'Anime/Games',
-      thumbUrl: art,
-      fullUrl: art,
-    });
+    items.push({ id: `poke_${pokeId}`, title: rawName, source: 'Anime/Games', thumbUrl: art, fullUrl: art });
   }
 
-  // 2. Exact Canonical Superhero Portrait (jsDelivr CDN, 100% CORS — zero fuzzy matching!)
-  const hero = EXACT_HERO_SLUGS[norm] || EXACT_HERO_SLUGS[normNoParens];
-  if (hero) {
-    const img = `https://cdn.jsdelivr.net/gh/akabab/superhero-api@0.3.0/api/images/md/${hero.slug}`;
-    results.push({
-      id: `hero_${hero.slug}`,
-      title: hero.title,
-      source: 'Heróis/Filmes',
-      thumbUrl: img,
-      fullUrl: img,
-    });
+  const heroSlug = EXACT_HERO_SLUGS[norm];
+  if (heroSlug) {
+    const img = `https://cdn.jsdelivr.net/gh/akabab/superhero-api@0.3.0/api/images/md/${heroSlug}`;
+    items.push({ id: `hero_${heroSlug}`, title: rawName, source: 'Heróis/Filmes', thumbUrl: img, fullUrl: img });
   }
 
-  return results;
-}
-
-async function searchWikipediaTitle(title: string, lang: 'en' | 'pt'): Promise<string | null> {
-  if (!title) return null;
   try {
-    const endpoint =
-      `https://${lang}.wikipedia.org/w/api.php?action=query&redirects=1` +
-      `&titles=${encodeURIComponent(title)}` +
-      `&prop=pageimages&pilicense=any&piprop=thumbnail&pithumbsize=500&format=json&formatversion=2&origin=*`;
-    const data = await fetchJsonWithTimeout(endpoint, 5500);
-    const pages = data?.query?.pages;
-    if (Array.isArray(pages)) {
-      for (const p of pages) {
-        const src = p?.thumbnail?.source;
-        if (typeof src === 'string' && src.startsWith('https://') && !isLogoOrBadFilename(src)) {
-          return withCorsProxy(src);
-        }
-      }
-    }
-  } catch {
-    // ignore
-  }
-  return null;
-}
-
-function jikanNameMatches(returnedName: string, expectedQuery: string): boolean {
-  const retNorm = normalizeKey(returnedName);
-  const tokens = normalizeKey(expectedQuery)
-    .split(' ')
-    .filter((t) => t.length >= 3);
-  if (tokens.length === 0) return true;
-  return tokens.some((tok) => retNorm.includes(tok));
-}
-
-async function searchJikanPortrait(query: string, requireTokenMatch = false): Promise<OnlineImageItem[]> {
-  try {
-    const url = `https://api.jikan.moe/v4/characters?q=${encodeURIComponent(query)}&limit=8&order_by=favorites&sort=desc`;
-    const data = await fetchJsonWithTimeout(url, 6000);
-    const items: OnlineImageItem[] = [];
-    if (Array.isArray(data?.data)) {
-      for (const row of data.data) {
-        const name = String(row?.name || '');
-        if (requireTokenMatch && !jikanNameMatches(name, query)) continue;
-        const img = row?.images?.jpg?.image_url || row?.images?.webp?.image_url;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(
+      `https://api.jikan.moe/v4/characters?q=${encodeURIComponent(rawName)}&limit=4&order_by=favorites&sort=desc`,
+      { signal: controller.signal }
+    );
+    window.clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      for (const row of data?.data || []) {
+        const img = row?.images?.jpg?.image_url;
         if (typeof img === 'string' && img.startsWith('https://') && !img.includes('questionmark')) {
           const proxied = withCorsProxy(img);
           items.push({
             id: `jikan_${row.mal_id}`,
-            title: name || query,
+            title: row.name || rawName,
             source: 'Anime/Games',
             thumbUrl: proxied,
             fullUrl: proxied,
@@ -610,130 +656,45 @@ async function searchJikanPortrait(query: string, requireTokenMatch = false): Pr
         }
       }
     }
-    return items;
   } catch {
-    return [];
+    // ignore
   }
-}
 
-async function searchWikiGenerator(query: string, lang: 'pt' | 'en'): Promise<OnlineImageItem[]> {
-  try {
-    const endpoint =
-      `https://${lang}.wikipedia.org/w/api.php?action=query` +
-      `&generator=search&gsrnamespace=0&gsrlimit=10&gsrsearch=${encodeURIComponent(query)}` +
-      `&prop=pageimages&pilicense=any&piprop=thumbnail&pithumbsize=500&format=json&formatversion=2&origin=*`;
-    const data = await fetchJsonWithTimeout(endpoint, 6000);
-    const items: OnlineImageItem[] = [];
-    const pages = data?.query?.pages;
-    if (Array.isArray(pages)) {
-      // Sort by search index so most relevant character page comes first!
-      const sorted = [...pages].sort((a, b) => (a?.index ?? 99) - (b?.index ?? 99));
-      for (const p of sorted) {
-        const src = p?.thumbnail?.source;
-        if (typeof src === 'string' && src.startsWith('https://') && !isLogoOrBadFilename(src)) {
-          const proxied = withCorsProxy(src);
-          items.push({
-            id: `wiki_${lang}_${p.pageid}`,
-            title: p.title || query,
-            source: 'Wikipedia',
-            thumbUrl: proxied,
-            fullUrl: proxied,
-          });
-        }
-      }
-    }
-    return items;
-  } catch {
-    return [];
-  }
-}
-
-async function searchWikimediaCommons(query: string): Promise<OnlineImageItem[]> {
-  try {
-    const endpoint =
-      `https://commons.wikimedia.org/w/api.php?action=query` +
-      `&generator=search&gsrnamespace=6&gsrlimit=14&gsrsearch=${encodeURIComponent(query)}` +
-      `&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&formatversion=2&origin=*`;
-    const data = await fetchJsonWithTimeout(endpoint, 6500);
-    const items: OnlineImageItem[] = [];
-    const pages = data?.query?.pages;
-    if (Array.isArray(pages)) {
-      for (const p of pages) {
-        const info = p?.imageinfo?.[0];
-        if (!info) continue;
-        const mime = String(info.mime || '');
-        if (!['image/png', 'image/jpeg', 'image/webp'].includes(mime)) continue;
-        const thumb = info.thumburl || info.url;
-        if (typeof thumb === 'string' && thumb.startsWith('https://') && !isLogoOrBadFilename(thumb)) {
-          const proxied = withCorsProxy(thumb);
-          items.push({
-            id: `commons_${p.pageid}`,
-            title: String(p.title || query).replace(/^File:/i, '').replace(/\.[a-z0-9]+$/i, ''),
-            source: 'Commons',
-            thumbUrl: proxied,
-            fullUrl: proxied,
-          });
-        }
-      }
-    }
-    return items;
-  } catch {
-    return [];
-  }
+  return items;
 }
 
 /**
- * Interactive multi-source search inside the Character Editor modal,
- * ordered strictly from most accurate character portraits to broader sources!
+ * Interactive search inside CharacterEditorModal — powered directly by Google Images!
  */
 export async function searchCharacterImagesOnline(query: string): Promise<OnlineImageItem[]> {
   const clean = query.trim();
   if (!clean) return [];
   const norm = normalizeKey(clean);
-  const enQuery = resolveEnglishQuery(clean);
-  const animeQuery = EXACT_ANIME_QUERY[norm] || enQuery;
+  const richQuery = GOOGLE_CONTEXT_QUERY[norm];
 
-  const exactCdn = getExactCdnPortraits(clean);
-
-  const [exactWikiEn, wikiEn, jikan, wikiPt, commons] = await Promise.all([
-    searchWikipediaTitle(enQuery, 'en'),
-    searchWikiGenerator(`${enQuery} character`, 'en'),
-    searchJikanPortrait(animeQuery, false),
-    searchWikiGenerator(`${clean} personagem`, 'pt'),
-    searchWikimediaCommons(enQuery),
+  const [richHits, exactHits] = await Promise.all([
+    richQuery ? fetchGoogleImagesBrowser(richQuery, clean, false) : Promise.resolve([]),
+    fetchGoogleImagesBrowser(clean, clean, false),
   ]);
 
   const merged = new Map<string, OnlineImageItem>();
-  for (const item of exactCdn) {
-    merged.set(unwrapProxyUrl(item.thumbUrl), item);
-  }
-  if (exactWikiEn) {
-    merged.set(unwrapProxyUrl(exactWikiEn), {
-      id: `wiki_exact_${norm}`,
-      title: enQuery,
-      source: 'Wikipedia',
-      thumbUrl: exactWikiEn,
-      fullUrl: exactWikiEn,
-    });
-  }
-  for (const list of [jikan, wikiEn, wikiPt, commons]) {
-    for (const item of list) {
-      const dedupKey = unwrapProxyUrl(item.thumbUrl);
-      if (!merged.has(dedupKey)) {
-        merged.set(dedupKey, item);
-      }
+  for (const item of [...richHits.slice(0, 20), ...exactHits]) {
+    if (!merged.has(item.thumbUrl)) {
+      merged.set(item.thumbUrl, item);
     }
   }
+
+  if (merged.size === 0) {
+    for (const fb of await searchEmergencyFallback(clean)) {
+      merged.set(fb.thumbUrl, fb);
+    }
+  }
+
   return Array.from(merged.values()).slice(0, 48);
 }
 
 /**
- * Precision-first automatic character portrait resolver:
- * 1. Matches typed names against CHARACTER_CATALOG so strings get curated metadata.
- * 2. Exact Pokémon Official Artwork CDN & Verified Canonical Superhero Slugs (zero substring false positives!).
- * 3. Token-verified MyAnimeList (Jikan v4) official anime character portraits.
- * 4. Disambiguated English & Portuguese Wikipedia infobox character portraits (`pilicense=any`, logos filtered out).
- * 5. Targeted Wikipedia `(character)` search fallback.
+ * Automatic character portrait resolver — uses Google Images FIRST with full franchise context!
  */
 export async function resolveCharacterPortrait(
   presetOrName: CharacterPreset | string
@@ -744,75 +705,56 @@ export async function resolveCharacterPortrait(
   const norm = normalizeKey(rawName);
   if (portraitUrlCache.has(norm)) return portraitUrlCache.get(norm);
 
-  // Match string names against CHARACTER_CATALOG so default racers & bulk imports get exact metadata!
   const preset: CharacterPreset | undefined =
     typeof presetOrName !== 'string'
       ? presetOrName
       : CHARACTER_CATALOG.find((c) => normalizeKey(c.name) === norm);
 
-  // 1. Exact Official Pokémon Artwork or Verified Canonical Superhero CDN
-  const exactCdn = getExactCdnPortraits(rawName);
-  for (const hit of exactCdn) {
-    if (await getCorsSafeAvatarCanvas(hit.fullUrl)) {
-      portraitUrlCache.set(norm, hit.fullUrl);
-      return hit.fullUrl;
+  const googleQuery =
+    GOOGLE_CONTEXT_QUERY[norm] ||
+    (preset ? `${preset.name} ${preset.franchise} personagem oficial` : rawName);
+
+  // 1. PRIMARY: Google Images Search!
+  const googleResults = await fetchGoogleImagesBrowser(googleQuery, rawName, true);
+  for (const cand of googleResults.slice(0, 4)) {
+    const canvas = await getCorsSafeAvatarCanvas(cand.fullUrl);
+    if (canvas) {
+      // Check if fullUrl itself or gstatic fallback loaded so <img> tags also render cleanly!
+      const verifiedUrl = await verifyImgTagUrl(cand.fullUrl, cand.thumbUrl);
+      cleanCanvasCache.set(verifiedUrl, canvas);
+      portraitUrlCache.set(norm, verifiedUrl);
+      return verifiedUrl;
     }
   }
 
-  // 2. Official Anime Character Portrait via Jikan v4 (token-verified!)
-  const animeQuery =
-    EXACT_ANIME_QUERY[norm] ||
-    (preset?.category === 'animes' ? preset.searchHint || preset.wikiEn || preset.name : undefined);
-  if (animeQuery) {
-    const jikanHits = await searchJikanPortrait(animeQuery, true);
-    for (const hit of jikanHits.slice(0, 2)) {
-      if (await getCorsSafeAvatarCanvas(hit.fullUrl)) {
-        portraitUrlCache.set(norm, hit.fullUrl);
-        return hit.fullUrl;
-      }
-    }
-  }
-
-  // 3. Exact Disambiguated English Wikipedia Character Infobox (`pilicense=any`, logos rejected!)
-  const wikiEnTitle = preset?.wikiEn || EXACT_PT_EN_MAP[norm] || resolveEnglishQuery(rawName);
-  const enExactImg = await searchWikipediaTitle(wikiEnTitle, 'en');
-  if (enExactImg && (await getCorsSafeAvatarCanvas(enExactImg))) {
-    portraitUrlCache.set(norm, enExactImg);
-    return enExactImg;
-  }
-
-  // Also try `<Name> (character)` on English Wikipedia if not already suffixed
-  if (!wikiEnTitle.includes('(')) {
-    const enCharImg = await searchWikipediaTitle(`${wikiEnTitle} (character)`, 'en');
-    if (enCharImg && (await getCorsSafeAvatarCanvas(enCharImg))) {
-      portraitUrlCache.set(norm, enCharImg);
-      return enCharImg;
-    }
-  }
-
-  // 4. Exact Portuguese Wikipedia Character Infobox (great for Chaves, Turma da Mônica, etc.)
-  const wikiPtTitle = preset?.wikiPt || `${rawName} (personagem)`;
-  const ptExactImg = await searchWikipediaTitle(wikiPtTitle, 'pt');
-  if (ptExactImg && (await getCorsSafeAvatarCanvas(ptExactImg))) {
-    portraitUrlCache.set(norm, ptExactImg);
-    return ptExactImg;
-  }
-
-  // 5. Targeted Wikipedia Character Search + Token-Verified Jikan fallback for unknown custom characters
-  const [wikiSearchEn, jikanFallback, wikiSearchPt] = await Promise.all([
-    searchWikiGenerator(`${wikiEnTitle} character`, 'en'),
-    searchJikanPortrait(rawName, true),
-    searchWikiGenerator(`${rawName} personagem`, 'pt'),
-  ]);
-
-  for (const cand of [...wikiSearchEn.slice(0, 2), ...jikanFallback.slice(0, 2), ...wikiSearchPt.slice(0, 2)]) {
-    if (await getCorsSafeAvatarCanvas(cand.fullUrl)) {
-      portraitUrlCache.set(norm, cand.fullUrl);
-      return cand.fullUrl;
+  // 2. Emergency fallback ONLY if Google relays are blocked by a corporate firewall
+  const fallbacks = await searchEmergencyFallback(rawName);
+  for (const fb of fallbacks.slice(0, 2)) {
+    if (await getCorsSafeAvatarCanvas(fb.fullUrl)) {
+      portraitUrlCache.set(norm, fb.fullUrl);
+      return fb.fullUrl;
     }
   }
 
   return undefined;
+}
+
+async function verifyImgTagUrl(primaryProxied: string, gstaticRaw: string): Promise<string> {
+  try {
+    await tryLoadImageElement(primaryProxied, false);
+    return primaryProxied;
+  } catch {
+    return withCorsProxy(gstaticRaw);
+  }
+}
+
+export async function resolveBestDisplayUrl(item: OnlineImageItem): Promise<string> {
+  const canvas = await getCorsSafeAvatarCanvas(item.fullUrl);
+  const bestUrl = await verifyImgTagUrl(item.fullUrl, item.thumbUrl);
+  if (canvas) {
+    cleanCanvasCache.set(bestUrl, canvas);
+  }
+  return bestUrl;
 }
 
 export function readFileAsDataUrl(file: File): Promise<string> {
