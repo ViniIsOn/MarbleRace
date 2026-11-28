@@ -52,7 +52,13 @@ jobs:
             tasblockblast/src/main/java/com/viniison/tasblockblast/BoardVisionParser.java \
             tasblockblast/src/main/java/com/viniison/tasblockblast/BlockBlastSimEngine.java \
             tests/com/viniison/tasblockblast/TasBlockBlastSmokeTest.java
-          java -cp "$RUNNER_TEMP/tas-tests" com.viniison.tasblockblast.TasBlockBlastSmokeTest
+          java -cp "$RUNNER_TEMP/tas-tests" com.viniison.tasblockblast.TasBlockBlastSmokeTest | tee "$RUNNER_TEMP/tas-test.log"
+          {
+            echo "### TAS Block Blast Verification Results"
+            echo '```'
+            cat "$RUNNER_TEMP/tas-test.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build TAS Block Blast Debug APK
         run: gradle :tasblockblast:assembleDebug --no-daemon --stacktrace

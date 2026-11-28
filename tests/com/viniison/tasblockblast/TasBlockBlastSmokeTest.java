@@ -75,9 +75,10 @@ public final class TasBlockBlastSmokeTest {
         assertTrue(plan.completeTraySolved && plan.moves.size() == 3,
                 "Solver must find the exact 3-piece survival sequence!");
         assertTrue(plan.moves.get(0).shape.id == s3x1.id && plan.moves.get(0).row == 0 && plan.moves.get(0).col == 0,
-                "First move must be 3x1 at (0,0) clearing 3 rows simultaneously!");
-        assertTrue(plan.moves.get(0).linesCleared == 3, "First move must clear 3 lines!");
-        System.out.println("[OK] Exact permutation survival trap solved in "
+                "First move must be 3x1 at (0,0) clearing rows 0..2 and col 0!");
+        assertTrue(plan.moves.get(0).linesCleared == 4,
+                "First move must quad-clear 4 lines (rows 0..2 + col 0), got " + plan.moves.get(0).linesCleared);
+        System.out.println("[OK] Exact permutation survival trap (quad-clear!) solved in "
                 + String.format(Locale.US, "%.2fms", plan.solveTimeMs));
     }
 
