@@ -47,18 +47,20 @@ public final class TasBlockBlastSmokeTest {
     }
 
     private static void testExactPermutationTrap() {
-        // Construct a board where 3x3 CANNOT fit initially, UNLESS 1x1 completes row 0 + col 0 first!
-        // Fill rows 0..2 completely EXCEPT (0,0), and fill rows 3..7 with a checkerboard blocker so 3x3 only fits in top-left once cleared.
+        // Realistic active board with NO pre-full rows/cols where 3x3 CANNOT fit anywhere
+        // until 3x1 at (0,0) simultaneously clears rows 0, 1, and 2!
         long board = 0L;
-        for (int r = 0; r < 8; r++) {
-            for (int c = 0; c < 8; c++) {
-                // Fill row 0,1,2 cols 1..7, and rows 3..7 every 2nd col so no 3x3 fits anywhere
-                if (r < 3 && c >= 1) board |= (1L << (r * 8 + c));
-                if (r >= 3 && (c % 2 == 0)) board |= (1L << (r * 8 + c));
-            }
+        for (int r = 0; r < 3; r++) {
+            for (int c = 1; c < 8; c++) board |= (1L << (r * 8 + c));
         }
+        int[] oddRows = {3, 5, 7};
+        int[] oddCols = {1, 4, 7};
+        for (int r : oddRows) for (int c : oddCols) board |= (1L << (r * 8 + c));
+        int[] evenRows = {4, 6};
+        int[] evenCols = {2, 5};
+        for (int r : evenRows) for (int c : evenCols) board |= (1L << (r * 8 + c));
+
         // Tray: [3x3 (id 10), 3x1 vertical (id 4), 1x1 (id 0)]
-        // Only placing 3x1 at (0,0) clears rows 0, 1, 2 simultaneously, opening a huge 3x8 clear zone for 3x3!
         BlockShape s3x3 = BlockShape.getCanonical(10);
         BlockShape s3x1 = BlockShape.getCanonical(4);
         BlockShape s1x1 = BlockShape.getCanonical(0);
@@ -75,10 +77,10 @@ public final class TasBlockBlastSmokeTest {
         assertTrue(plan.completeTraySolved && plan.moves.size() == 3,
                 "Solver must find the exact 3-piece survival sequence!");
         assertTrue(plan.moves.get(0).shape.id == s3x1.id && plan.moves.get(0).row == 0 && plan.moves.get(0).col == 0,
-                "First move must be 3x1 at (0,0) clearing rows 0..2 and col 0!");
-        assertTrue(plan.moves.get(0).linesCleared == 4,
-                "First move must quad-clear 4 lines (rows 0..2 + col 0), got " + plan.moves.get(0).linesCleared);
-        System.out.println("[OK] Exact permutation survival trap (quad-clear!) solved in "
+                "First move must be 3x1 at (0,0) clearing rows 0..2!");
+        assertTrue(plan.moves.get(0).linesCleared == 3,
+                "First move must triple-clear 3 rows, got " + plan.moves.get(0).linesCleared);
+        System.out.println("[OK] Exact permutation survival trap (triple-clear!) solved in "
                 + String.format(Locale.US, "%.2fms", plan.solveTimeMs));
     }
 
