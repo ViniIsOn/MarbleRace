@@ -436,7 +436,7 @@ public final class MainActivity extends Activity {
         if (selectedMode == 0 && simpleRace != null && simpleRace.winner() != null) {
             winnerName = simpleRace.winner().racer.name;
         } else if (selectedMode != 0 && mini != null && mini.winner() != null) {
-            winnerName = mini.winner().name;
+            winnerName = mini.winner().racer.name;
         }
         new PostingKitDialog(this).show(racers, modeName(), winnerName, horizontal16x9);
     }
