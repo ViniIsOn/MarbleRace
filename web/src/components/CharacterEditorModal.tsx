@@ -57,10 +57,14 @@ export const CharacterEditorModal: React.FC<Props> = ({
     try {
       const items = await searchCharacterImagesOnline(clean);
       setResults(items);
+      if (items.length > 0 && !imageUrl) {
+        void getCorsSafeAvatarCanvas(items[0].fullUrl);
+        setImageUrl(items[0].fullUrl);
+      }
       setStatusMsg(
         items.length > 0
-          ? `${items.length} imagens encontradas! Toque em uma para aplicar na bolinha.`
-          : 'Nenhuma imagem encontrada com esse termo. Tente em inglês ou suba da galeria.'
+          ? `${items.length} fotos encontradas! Toque em qualquer uma para trocar.`
+          : 'Nenhuma imagem encontrada com esse termo. Tente outro nome ou suba da galeria.'
       );
     } catch {
       setStatusMsg('Erro ao pesquisar. Verifique a conexão ou envie uma imagem do aparelho.');
@@ -351,7 +355,12 @@ export const CharacterEditorModal: React.FC<Props> = ({
                         <img
                           src={item.thumbUrl}
                           alt={item.title}
+                          referrerPolicy="no-referrer"
                           loading="lazy"
+                          onError={(e) => {
+                            const btn = e.currentTarget.closest('button');
+                            if (btn) btn.style.display = 'none';
+                          }}
                           className="w-full h-full object-cover group-hover:scale-105 transition"
                         />
                       </div>

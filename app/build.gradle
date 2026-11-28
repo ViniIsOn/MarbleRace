@@ -6,8 +6,8 @@ android {
         applicationId 'com.viniison.marblerace'
         minSdk 26
         targetSdk 35
-        versionCode 19
-        versionName '3.0-simple-mikan'
+        versionCode 20
+        versionName '3.1-photos'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

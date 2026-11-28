@@ -171,6 +171,26 @@ public final class MainActivity extends Activity {
         setContentView(root);
         applyAspectRatioLayout();
         refresh();
+        autoLoadMissingAvatars();
+    }
+
+    private void autoLoadMissingAvatars() {
+        CharacterRaffle.fetchMissingAvatars(this, io, racers, new CharacterRaffle.Callback() {
+            @Override
+            public void onRacersReady(List<RaceEngine.Racer> list) {}
+
+            @Override
+            public void onAvatarProgress(int loadedCount, int totalCount, boolean finished) {
+                redrawRacers();
+                saveRacers();
+                if (countBadge != null) {
+                    countBadge.setText(finished
+                        ? "BOLINHAS (" + racers.size() + "/24)"
+                        : "BOLINHAS (" + racers.size() + "/24) • FOTOS " + loadedCount + "/" + totalCount);
+                }
+                if (preview != null) preview.invalidate();
+            }
+        });
     }
 
     private LinearLayout buildSetupSheet() {
@@ -424,10 +444,25 @@ public final class MainActivity extends Activity {
     }
 
     private void openCharacterRaffle() {
-        new CharacterRaffle(this, io).showMenu(raffled -> {
-            racers.clear();
-            racers.addAll(raffled);
-            refresh();
+        new CharacterRaffle(this, io).showMenu(new CharacterRaffle.Callback() {
+            @Override
+            public void onRacersReady(List<RaceEngine.Racer> raffled) {
+                racers.clear();
+                racers.addAll(raffled);
+                refresh();
+            }
+
+            @Override
+            public void onAvatarProgress(int loadedCount, int totalCount, boolean finished) {
+                redrawRacers();
+                saveRacers();
+                if (countBadge != null) {
+                    countBadge.setText(finished
+                        ? "BOLINHAS (" + racers.size() + "/24) • ✓ " + loadedCount + " FOTOS"
+                        : "BOLINHAS (" + racers.size() + "/24) • BAIXANDO " + loadedCount + "/" + totalCount + "...");
+                }
+                if (preview != null) preview.invalidate();
+            }
         });
     }
 
@@ -636,9 +671,10 @@ public final class MainActivity extends Activity {
 
     private void editRacer(RaceEngine.Racer racer) {
         String[] choices = {
-            "✎  Renomear personagem",
+            "⚡  Baixar foto automática pelo nome (" + racer.name + ")",
+            "⌕  Pesquisar e escolher foto online no app",
             "▣  Subir imagem da Galeria do celular",
-            "⌕  Pesquisar foto / PNG online no app",
+            "✎  Renomear personagem",
             "●  Escolher cor da bolinha e rastro",
             "◯  Remover imagem (usar cor lisa)",
             "×  Excluir bolinha"
@@ -648,25 +684,41 @@ public final class MainActivity extends Activity {
             .setItems(choices, (dlg, n) -> {
                 switch (n) {
                     case 0:
-                        rename(racer);
+                        racer.avatar = null;
+                        racer.imagePath = "";
+                        ArrayList<RaceEngine.Racer> single = new ArrayList<>();
+                        single.add(racer);
+                        toast("Baixando foto de " + racer.name + "...");
+                        CharacterRaffle.fetchMissingAvatars(this, io, single, new CharacterRaffle.Callback() {
+                            @Override public void onRacersReady(List<RaceEngine.Racer> list) {}
+                            @Override public void onAvatarProgress(int ok, int tot, boolean fin) {
+                                redrawRacers();
+                                saveRacers();
+                                if (preview != null) preview.invalidate();
+                                if (fin) toast(ok > 0 ? "Foto aplicada em " + racer.name + "!" : "Não encontrei automático — use Pesquisar online!");
+                            }
+                        });
                         break;
                     case 1:
-                        chooseGallery(racer);
-                        break;
-                    case 2:
-                        new OnlineImageSearch(this, io).open((bitmap, title) -> {
+                        new OnlineImageSearch(this, io).open(racer.name, (bitmap, title) -> {
                             new PortraitCropper(this, bitmap, cut -> saveAvatarAsync(racer, cut)).show();
                         });
                         break;
+                    case 2:
+                        chooseGallery(racer);
+                        break;
                     case 3:
-                        chooseColor(racer);
+                        rename(racer);
                         break;
                     case 4:
+                        chooseColor(racer);
+                        break;
+                    case 5:
                         racer.avatar = null;
                         racer.imagePath = "";
                         refresh();
                         break;
-                    case 5:
+                    case 6:
                         if (racers.size() <= 2) {
                             toast("A corrida precisa de pelo menos 2 bolinhas.");
                             return;
@@ -724,6 +776,9 @@ public final class MainActivity extends Activity {
                 }
                 racer.name = n.length() > 24 ? n.substring(0, 24) : n;
                 refresh();
+                if (racer.avatar == null) {
+                    autoLoadMissingAvatars();
+                }
             })
             .show();
     }

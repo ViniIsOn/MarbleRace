@@ -21,6 +21,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Character raffle (Cartoons, Games, Movies, Anime, Heroes) + bulk name uploader
@@ -29,6 +31,7 @@ import java.util.concurrent.ExecutorService;
 final class CharacterRaffle {
     interface Callback {
         void onRacersReady(List<RaceEngine.Racer> list);
+        default void onAvatarProgress(int loadedCount, int totalCount, boolean finished) {}
     }
 
     static final class Entry {
@@ -285,7 +288,7 @@ final class CharacterRaffle {
         for (int i = 0; i < chosen.size(); i++) {
             Entry e = chosen.get(i);
             racers.add(new RaceEngine.Racer(
-                e.name, "", null, RaceEngine.PALETTE[i % RaceEngine.PALETTE.length]
+                e.name, "", null, SimpleMarbleEngine.VIBRANT_PALETTE[i % SimpleMarbleEngine.VIBRANT_PALETTE.length]
             ));
         }
         callback.onRacersReady(racers);
@@ -298,19 +301,44 @@ final class CharacterRaffle {
         for (int i = 0; i < Math.min(24, names.length); i++) {
             String nm = names[i].length() > 24 ? names[i].substring(0, 24) : names[i];
             racers.add(new RaceEngine.Racer(
-                nm, "", null, RaceEngine.PALETTE[i % RaceEngine.PALETTE.length]
+                nm, "", null, SimpleMarbleEngine.VIBRANT_PALETTE[i % SimpleMarbleEngine.VIBRANT_PALETTE.length]
             ));
-            String q = nm;
-            for (Entry e : CATALOG) {
-                if (e.name.equalsIgnoreCase(nm)) {
-                    q = e.searchQuery;
-                    break;
-                }
-            }
+            String q = findCatalogHint(nm);
             queries.add(new Entry(nm, q, -1));
         }
         callback.onRacersReady(racers);
         if (fetchPhotos) fetchAvatarsInBackground(racers, queries, callback);
+    }
+
+    static String findCatalogHint(String name) {
+        if (name == null) return "";
+        for (Entry e : CATALOG) {
+            if (e.name.equalsIgnoreCase(name.trim())) {
+                return e.searchQuery;
+            }
+        }
+        return SmartImageSearch.resolveEnglishAlias(name);
+    }
+
+    /**
+     * Automatically downloads missing avatars in parallel (used on first app launch & rename!).
+     */
+    static void fetchMissingAvatars(
+        Activity activity,
+        ExecutorService io,
+        List<RaceEngine.Racer> racers,
+        Callback progressCallback
+    ) {
+        ArrayList<RaceEngine.Racer> missing = new ArrayList<>();
+        ArrayList<Entry> entries = new ArrayList<>();
+        for (RaceEngine.Racer r : racers) {
+            if (r.avatar == null && !r.name.toUpperCase().startsWith("BOLINHA ") && !r.name.toUpperCase().startsWith("CORREDOR ")) {
+                missing.add(r);
+                entries.add(new Entry(r.name, findCatalogHint(r.name), -1));
+            }
+        }
+        if (missing.isEmpty()) return;
+        new CharacterRaffle(activity, io).runParallelDownload(missing, entries, progressCallback, false);
     }
 
     private void fetchAvatarsInBackground(
@@ -318,48 +346,90 @@ final class CharacterRaffle {
         List<Entry> entries,
         Callback callback
     ) {
-        Toast.makeText(activity, "Buscando fotos dos personagens...", Toast.LENGTH_SHORT).show();
-        io.execute(() -> {
-            File dir = new File(activity.getFilesDir(), "avatars");
-            if (!dir.exists()) dir.mkdirs();
-            boolean anyLoaded = false;
+        Toast.makeText(activity, "Baixando fotos dos personagens...", Toast.LENGTH_SHORT).show();
+        runParallelDownload(racers, entries, callback, true);
+    }
 
-            for (int i = 0; i < racers.size() && i < entries.size(); i++) {
+    private void runParallelDownload(
+        List<RaceEngine.Racer> targets,
+        List<Entry> entries,
+        Callback callback,
+        boolean showToasts
+    ) {
+        final int total = Math.min(targets.size(), entries.size());
+        if (total == 0) return;
+
+        final File dir = new File(activity.getFilesDir(), "avatars");
+        if (!dir.exists()) dir.mkdirs();
+
+        final Semaphore gate = new Semaphore(5); // Up to 5 concurrent downloads -> super fast!
+        final AtomicInteger completed = new AtomicInteger(0);
+        final AtomicInteger succeeded = new AtomicInteger(0);
+
+        for (int idx = 0; idx < total; idx++) {
+            final int i = idx;
+            final RaceEngine.Racer racer = targets.get(i);
+            final Entry entry = entries.get(i);
+
+            io.execute(() -> {
+                boolean gotOne = false;
                 try {
-                    ArrayList<OnlineImageSearch.Result> found = SmartImageSearch.find(entries.get(i).searchQuery);
-                    if (found.isEmpty()) found = SmartImageSearch.find(entries.get(i).name);
-                    if (!found.isEmpty()) {
-                        Bitmap bmp = OnlineImageSearch.download(found.get(0).original);
-                        if (bmp != null) {
-                            int max = Math.max(bmp.getWidth(), bmp.getHeight());
-                            float factor = Math.min(1f, 384f / Math.max(1, max));
-                            Bitmap scaled = Bitmap.createScaledBitmap(
-                                bmp,
-                                Math.max(1, Math.round(bmp.getWidth() * factor)),
-                                Math.max(1, Math.round(bmp.getHeight() * factor)),
-                                true
-                            );
-                            File out = new File(dir, "avatar_raffle_" + System.nanoTime() + "_" + i + ".png");
-                            try (FileOutputStream fos = new FileOutputStream(out)) {
-                                scaled.compress(Bitmap.CompressFormat.PNG, 100, fos);
-                            }
-                            RaceEngine.Racer r = racers.get(i);
-                            r.imagePath = out.getAbsolutePath();
-                            r.avatar = scaled;
-                            anyLoaded = true;
+                    gate.acquire();
+                    try {
+                        ArrayList<OnlineImageSearch.Result> candidates =
+                            SmartImageSearch.findFastPortrait(entry.name, entry.searchQuery);
+                        if (candidates.isEmpty()) {
+                            candidates = SmartImageSearch.find(entry.name);
+                        }
+                        for (int c = 0; c < Math.min(5, candidates.size()); c++) {
+                            OnlineImageSearch.Result cand = candidates.get(c);
+                            try {
+                                Bitmap bmp = OnlineImageSearch.download(cand.original);
+                                if (bmp == null && !cand.thumb.equals(cand.original)) {
+                                    bmp = OnlineImageSearch.download(cand.thumb);
+                                }
+                                if (bmp != null && bmp.getWidth() > 8 && bmp.getHeight() > 8) {
+                                    // Center-crop square so faces fill the round marble cleanly!
+                                    int side = Math.min(bmp.getWidth(), bmp.getHeight());
+                                    int ox = (bmp.getWidth() - side) / 2;
+                                    int oy = bmp.getHeight() > bmp.getWidth()
+                                        ? Math.max(0, (int) ((bmp.getHeight() - side) * 0.2f))
+                                        : (bmp.getHeight() - side) / 2;
+                                    Bitmap cropped = Bitmap.createBitmap(bmp, ox, oy, side, side);
+                                    int outSz = Math.min(384, side);
+                                    Bitmap scaled = Bitmap.createScaledBitmap(cropped, outSz, outSz, true);
+
+                                    File out = new File(dir, "avatar_auto_" + System.nanoTime() + "_" + i + ".png");
+                                    try (FileOutputStream fos = new FileOutputStream(out)) {
+                                        scaled.compress(Bitmap.CompressFormat.PNG, 100, fos);
+                                    }
+                                    racer.imagePath = out.getAbsolutePath();
+                                    racer.avatar = scaled;
+                                    gotOne = true;
+                                    break;
+                                }
+                            } catch (Exception ignored) {}
+                        }
+                    } finally {
+                        gate.release();
+                    }
+                } catch (InterruptedException ignored) {}
+
+                final int okCount = gotOne ? succeeded.incrementAndGet() : succeeded.get();
+                final int doneCount = completed.incrementAndGet();
+                final boolean allDone = (doneCount == total);
+
+                ui.post(() -> {
+                    callback.onAvatarProgress(okCount, total, allDone);
+                    if (allDone && showToasts) {
+                        if (okCount > 0) {
+                            Toast.makeText(activity, "✓ " + okCount + "/" + total + " fotos colocadas nas bolinhas!", Toast.LENGTH_SHORT).show();
+                        } else {
+                            Toast.makeText(activity, "Sem internet para baixar fotos agora. Verifique o Wi-Fi/4G ou suba da Galeria.", Toast.LENGTH_LONG).show();
                         }
                     }
-                } catch (Exception ignored) {
-                }
-            }
-
-            final boolean updated = anyLoaded;
-            ui.post(() -> {
-                if (updated) {
-                    callback.onRacersReady(racers);
-                    Toast.makeText(activity, "Fotos dos personagens aplicadas!", Toast.LENGTH_SHORT).show();
-                }
+                });
             });
-        });
+        }
     }
 }

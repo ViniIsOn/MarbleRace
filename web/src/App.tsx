@@ -43,7 +43,7 @@ import { CharacterEditorModal } from './components/CharacterEditorModal';
 import { RaffleAndImportModal } from './components/RaffleAndImportModal';
 import { PostingKitModal } from './components/PostingKitModal';
 
-const STORAGE_KEY = 'marblelab_simple_mikan_racers_v3';
+const STORAGE_KEY = 'marblelab_simple_mikan_racers_v4';
 
 const INITIAL_NAMES = [
   'Goku',
@@ -131,6 +131,7 @@ export function App() {
   const [fullScreenStage, setFullScreenStage] = useState<boolean>(false);
   const [sfxOn, setSfxOn] = useState<boolean>(true);
   const [musicLabel, setMusicLabel] = useState<string>('');
+  const [photoStatus, setPhotoStatus] = useState<string>('');
 
   const [editingRacer, setEditingRacer] = useState<RacerConfig | null>(null);
   const [raffleModalTab, setRaffleModalTab] = useState<'raffle' | 'bulk_names' | null>(null);
@@ -156,7 +157,7 @@ export function App() {
     }
   }, [cleanHud]);
 
-  // Save racers & pre-cache CORS-safe avatars
+  // Save racers, pre-cache CORS-safe avatars & sync portrait fields onto active simulation in place
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(racers));
@@ -166,39 +167,58 @@ export function App() {
     racers.forEach((r) => {
       if (r.imageUrl) void getCorsSafeAvatarCanvas(r.imageUrl);
     });
+    const active = simRef.current;
+    if (active) {
+      for (const simRacer of active.instance.racers) {
+        const latest = racers.find((r) => r.id === simRacer.id);
+        if (latest) {
+          simRacer.imageUrl = latest.imageUrl;
+          simRacer.cropZoom = latest.cropZoom;
+          simRacer.cropX = latest.cropX;
+          simRacer.cropY = latest.cropY;
+        }
+      }
+    }
   }, [racers]);
+
+  const fetchMissingPhotos = useCallback(async (targetList: RacerConfig[], forceAll = false) => {
+    const targets = targetList.filter((r) => forceAll || !r.imageUrl);
+    if (targets.length === 0) return;
+
+    let done = 0;
+    let foundCount = 0;
+    setPhotoStatus(`Baixando fotos (0/${targets.length})...`);
+
+    await Promise.all(
+      targets.map(async (r) => {
+        if (r.name.toLowerCase().startsWith('personagem ')) {
+          done++;
+          return;
+        }
+        const preset = CHARACTER_CATALOG.find(
+          (c) => c.name.toLowerCase() === r.name.toLowerCase()
+        );
+        const url = await resolveCharacterPortrait(preset || r.name);
+        done++;
+        if (url) {
+          foundCount++;
+          setRacers((prev) =>
+            prev.map((item) => (item.id === r.id ? { ...item, imageUrl: url } : item))
+          );
+        }
+        setPhotoStatus(`Baixando fotos (${done}/${targets.length})...`);
+      })
+    );
+
+    setPhotoStatus(
+      foundCount > 0 ? `✓ ${foundCount} fotos aplicadas!` : 'Toque em Editar para escolher foto'
+    );
+    window.setTimeout(() => setPhotoStatus(''), 4000);
+  }, []);
 
   // Auto-resolve portraits on first load
   useEffect(() => {
-    const missing = racers.filter((r) => !r.imageUrl);
-    if (missing.length === 0) return;
-
-    let cancelled = false;
-    void (async () => {
-      const updated = [...racers];
-      let changed = false;
-      await Promise.all(
-        updated.map(async (r, idx) => {
-          if (r.imageUrl) return;
-          const preset = CHARACTER_CATALOG.find(
-            (c) => c.name.toLowerCase() === r.name.toLowerCase()
-          );
-          if (!preset) return;
-          const url = await resolveCharacterPortrait(preset);
-          if (url && !cancelled) {
-            updated[idx] = { ...r, imageUrl: url };
-            changed = true;
-          }
-        })
-      );
-      if (changed && !cancelled) {
-        setRacers(updated);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    void fetchMissingPhotos(racers, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -229,16 +249,21 @@ export function App() {
     [stopRecordingIfActive]
   );
 
+  const rosterStructureKey = racers.map((r) => `${r.id}:${r.name}:${r.color}`).join('|');
+  const racersRef = useRef<RacerConfig[]>(racers);
+  racersRef.current = racers;
+
   const rebuildSimulation = useCallback(
     (newSeed?: number) => {
       stopRecordingIfActive();
       soundEngine.pauseMusic();
       setIsRunning(false);
 
+      const currentRacers = racersRef.current.map((r) => ({ ...r }));
       const seed = newSeed ?? Math.floor(Math.random() * 0x7fffffff);
       if (mode === 'simple') {
         const simple = new SimpleMarbleSimulation({
-          racers,
+          racers: currentRacers,
           aspect,
           themeId: simpleTheme,
           seed,
@@ -247,7 +272,7 @@ export function App() {
         simRef.current = { kind: 'simple', instance: simple };
       } else {
         const mikan = new MikanSimulation({
-          racers,
+          racers: currentRacers,
           mode,
           aspect,
           seed,
@@ -256,7 +281,8 @@ export function App() {
         simRef.current = { kind: 'mikan', instance: mikan };
       }
     },
-    [racers, mode, simpleTheme, aspect, stopRecordingIfActive, handleRaceFinished]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rosterStructureKey, mode, simpleTheme, aspect, stopRecordingIfActive, handleRaceFinished]
   );
 
   useEffect(() => {
@@ -414,6 +440,9 @@ export function App() {
 
   const handleSaveRacer = (updated: RacerConfig) => {
     setRacers((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    if (!updated.imageUrl) {
+      void fetchMissingPhotos([updated], false);
+    }
   };
 
   const handleDeleteRacer = (id: string) => {
@@ -799,9 +828,16 @@ export function App() {
                     2. Bolinhas & Personagens ({racers.length}/24)
                   </h2>
                   <p className="text-[11px] text-slate-400">
-                    Toque em qualquer bolinha para pesquisar foto, subir imagem ou mudar cor/nome
+                    {photoStatus || 'Toque em qualquer bolinha para pesquisar foto, subir imagem ou mudar cor/nome'}
                   </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => void fetchMissingPhotos(racers, true)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-[11px] font-black text-emerald-300 transition"
+                >
+                  ⚡ Recarregar Fotos
+                </button>
               </div>
 
               <div className="grid grid-cols-3 gap-2">
