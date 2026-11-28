@@ -1,6 +1,38 @@
-# MarbleLab Studio — v1.10 beta 🎱
+# MarbleLab MIKAN Studio — v2.0 (Web App + APK Android) 🎱🚀
 
-Jogo original de competições animadas no Android, sem SDK de anúncios, feito em Java e pensado para vídeos verticais (Shorts). O repositório continua chamado **MarbleRace**; o applicationId permanece `com.viniison.marblerace` para permitir atualizar a instalação existente.
+Estúdio completo de **Corridas de Bolinhas estilo MIKAN** para criadores de **YouTube (Shorts & 16:9)** e **Kwai**, disponível agora em **duas plataformas sincronizadas no repositório**:
+
+1. **🌐 Web App Interativo (`web/`)**: roda direto no navegador do celular ou PC (React + TypeScript + Canvas 2D Physics + Web Audio + Gravação de Vídeo integrada).
+2. **📱 Aplicativo Android Nativo (`app/` • `com.viniison.marblerace` • `v2.0-mikan`)**: mantém compatibilidade total com instalações e backups anteriores, gerando o `app-debug.apk` pelo GitHub Actions.
+
+### ✨ Principais Recursos da v2.0
+- **4 Modos inspirados no canal MIKAN**:
+  1. **Elimination Marble Race (com coluna `DROPOUTS` e `CLASSIFICADOS`)**: fases mecânicas com alavancas amarelas giratórias, esteiras industriais com rodas raiadas, blocos de teclado/pinball e eliminação rodada a rodada até o Grande Campeão!
+  2. **Core Destruction — Crane Game**: batalha física 2D entre 2 núcleos concêntricos gigantes com escudos e **guindaste/foice central** que captura cápsulas de armas (`LASER`, `SERRA`, `BOMBA`, `ESCUDO`, `CHUVA`, `GIGANTE`) na esteira!
+  3. **Worm Race + Proliferation**: minhocas articuladas com o rosto dos personagens em pista xadrez escura, esteiras gigantes, anéis brancos de pinball e portais multiplicadores!
+  4. **Mega Pista Clássica Neon**: corrida longa de alta velocidade com rastros luminosos, zonas surpresa e pódio.
+- **🎲 Sorteador de Personagens + Subir Lista de Nomes**:
+  - Sorteie automaticamente personagens de **Desenhos Animados, Jogos, Filmes, Animes, Heróis & Vilões**, **Tudo Misturado** ou **Duelos Virais Prontos** (ex.: *Sonic vs Mario*, *Batalha dos Animes*, *Pixar vs DreamWorks*, *Marvel vs DC*).
+  - Suba sua própria **lista de nomes em lote** (digitando/colando ou enviando `.txt`/`.csv`) e edite qualquer nome individualmente.
+- **🖼️ Subir Imagens + Pesquisa de Fotos Integrada no App**:
+  - Suba imagens direto da galeria/computador, cole links ou **pesquise fotos dentro do próprio aplicativo** (integrado com Wikipedia PT/EN, Jikan Anime/Games Characters, Wikimedia Commons e TVMaze), com ajuste de **Zoom e Enquadramento** na bolinha!
+- **📱 Formatos `9:16` (Shorts / Kwai) e `16:9` (YouTube Horizontal)**:
+  - Alterne com 1 toque entre tela vertical e horizontal tanto na prévia quanto na gravação/exportação de vídeo e na geração de capas.
+- **🚀 Kit Completo de Postagem no Final (YouTube & Kwai)**:
+  - Gera automaticamente **títulos virais sem spoiler**, **descrição com SEO e capítulos reais da corrida**, **comentário fixado**, **tags prontas para colar no YouTube Studio**, **frases de capa + legenda + hashtags virais do Kwai**, **roteiro rápido de narração** e **Gerador de Capa / Thumbnail PNG em HD (9:16 e 16:9)**!
+
+### Como rodar o Web App localmente
+```bash
+cd web
+npm install
+npm run dev
+```
+
+---
+
+## Histórico — Versões Anteriores Android (v1.2 a v1.10)
+
+Jogo original de competições animadas no Android, sem SDK de anúncios, feito em Java. O repositório continua chamado **MarbleRace**; o applicationId permanece `com.viniison.marblerace` para permitir atualizar a instalação existente.
 
 ## Modos da v1.2
 

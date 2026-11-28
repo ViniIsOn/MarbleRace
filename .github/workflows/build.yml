@@ -1,12 +1,14 @@
-name: Build Android APK
+name: Build Android APK & Web Studio
 on:
   push:
+    branches: [ main, 'arena/**' ]
+  pull_request:
     branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
-    name: Build debug APK
+    name: Build debug APK & Web Studio
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -20,8 +22,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # GitHub's Ubuntu runners already include the Android SDK. The old
-      # setup-android@v3 action tries to install the retired "tools" package.
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build Web Studio
+        working-directory: web
+        run: |
+          npm install
+          npm run build
+
+      # GitHub's Ubuntu runners already include the Android SDK.
       - name: Install Android SDK 35
         shell: bash
         run: |
@@ -49,8 +61,14 @@ jobs:
           javac -encoding UTF-8 -d "$RUNNER_TEMP/marble-physics" \
             tests/android/graphics/Bitmap.java \
             app/src/main/java/com/viniison/marblerace/RaceEngine.java \
-            tests/com/viniison/marblerace/RaceEngineSmokeTest.java
+            app/src/main/java/com/viniison/marblerace/SimpleMarbleEngine.java \
+            app/src/main/java/com/viniison/marblerace/MikanEliminationEngine.java \
+            tests/com/viniison/marblerace/RaceEngineSmokeTest.java \
+            tests/com/viniison/marblerace/SimpleMarbleSmokeTest.java \
+            tests/com/viniison/marblerace/MikanEliminationSmokeTest.java
           java -cp "$RUNNER_TEMP/marble-physics" com.viniison.marblerace.RaceEngineSmokeTest
+          java -cp "$RUNNER_TEMP/marble-physics" com.viniison.marblerace.SimpleMarbleSmokeTest
+          java -cp "$RUNNER_TEMP/marble-physics" com.viniison.marblerace.MikanEliminationSmokeTest
 
       - name: Test 96 core battles, center symmetry and exact replay (up to 120s)
         shell: bash

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="512" height="512">
+  <!-- Dark Studio Background -->
+  <rect width="108" height="108" rx="22" fill="#090D16" />
+  <circle cx="54" cy="54" r="44" fill="#111A2E" />
+
+  <!-- Green Citrus Leaf -->
+  <path d="M39,28C33,20 24,22 27,30C30,35 36,33 39,28Z" fill="#22C55E" stroke="#090D16" stroke-width="1.5" />
+
+  <!-- MIKAN-Style Orange Slice -->
+  <circle cx="47" cy="53" r="26" fill="#FF8C00" />
+  <circle cx="47" cy="53" r="22.8" fill="#FFFFFF" />
+  <circle cx="47" cy="53" r="19.8" fill="#FFA71A" />
+
+  <!-- 8 Citrus Wedge Spokes -->
+  <path d="M26.5,53L67.5,53M47,32.5L47,73.5M32.5,38.5L61.5,67.5M61.5,38.5L32.5,67.5"
+        stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" />
+  <circle cx="47" cy="53" r="3.5" fill="#FFFFFF" />
+
+  <!-- Mechanic Screwdriver (Chave de Fenda) -->
+  <g transform="rotate(-40 63 57)">
+    <!-- Contrast Outline -->
+    <path d="M58.8,27.5L67.2,27.5L66.2,57.5L59.8,57.5Z" fill="#090D16" />
+    <path d="M55,54L71,54L71,61.2L55,61.2Z" fill="#090D16" />
+    <path d="M58.2,59.2L67.8,59.2A4,4 0 0,1 71.8,63.2L71.8,75.5A5,5 0 0,1 66.8,80.5L59.2,80.5A5,5 0 0,1 54.2,75.5L54.2,63.2A4,4 0 0,1 58.2,59.2Z" fill="#090D16" />
+
+    <!-- Steel Shaft -->
+    <path d="M61,34L63,34L63,56L61,56Z" fill="#F1F5F9" />
+    <path d="M63,34L65,34L65,56L63,56Z" fill="#94A3B8" />
+
+    <!-- Flared Flathead Tip -->
+    <path d="M59.4,29L66.6,29L65,35L61,35Z" fill="#F8FAFC" />
+    <path d="M59.8,29L66.2,29L65.8,31.2L60.2,31.2Z" fill="#CBD5E1" />
+
+    <!-- Metal Collar -->
+    <path d="M56.8,55.5L69.2,55.5L69.2,59.8L56.8,59.8Z" fill="#CBD5E1" />
+
+    <!-- Handle Grip -->
+    <path d="M58.5,59.8L67.5,59.8A3.2,3.2 0 0,1 70.7,63L70.7,75A4.2,4.2 0 0,1 66.5,79.2L59.5,79.2A4.2,4.2 0 0,1 55.3,75L55.3,63A3.2,3.2 0 0,1 58.5,59.8Z" fill="#00D4FF" />
+    <path d="M63,59.8L67.5,59.8A3.2,3.2 0 0,1 70.7,63L70.7,75A4.2,4.2 0 0,1 66.5,79.2L63,79.2Z" fill="#0284C7" />
+
+    <!-- Handle Grooves -->
+    <path d="M57.6,64L59.6,64L59.6,75L57.6,75ZM62,64L64,64L64,75L62,75ZM66.4,64L68.4,64L68.4,75L66.4,75Z" fill="#082F49" />
+  </g>
+</svg>

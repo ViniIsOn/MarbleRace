@@ -115,8 +115,8 @@ final class RacerBackup {
             throw new Exception("Esse arquivo não é um backup MarbleLab");
         if(root.optInt("version")!=1)throw new Exception("Formato de backup incompatível");
         JSONArray array=root.optJSONArray("racers");
-        if(array==null||array.length()<2||array.length()>8)
-            throw new Exception("É necessário ter entre 2 e 8 corredores");
+        if(array==null||array.length()<2||array.length()>24)
+            throw new Exception("É necessário ter entre 2 e 24 corredores");
         ArrayList<RaceEngine.Racer> racers=new ArrayList<>();
         File dir=new File(ctx.getFilesDir(),"avatars");
         if(!dir.exists()&&!dir.mkdirs())throw new Exception("Não consegui salvar as imagens");
@@ -150,7 +150,7 @@ final class RacerBackup {
                 filePath=image.getAbsolutePath();
             }
             racers.add(new RaceEngine.Racer(name,filePath,bitmap,
-                item.optInt("color",RaceEngine.PALETTE[i])));
+                item.optInt("color",RaceEngine.PALETTE[i%RaceEngine.PALETTE.length])));
         }
         int mode=Math.max(0,Math.min(ModeEngine.NAMES.length,root.optInt("mode",1)));
         int track=Math.max(0,Math.min(RaceEngine.TRACK_NAMES.length-1,root.optInt("track",0)));

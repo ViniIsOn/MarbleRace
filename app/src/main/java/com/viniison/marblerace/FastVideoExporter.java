@@ -44,7 +44,7 @@ final class FastVideoExporter {
         private EGLSurface window=EGL14.EGL_NO_SURFACE;
         private int program,texture,position,texCoord,uniform;
         private final FloatBuffer vertices;
-        GlEncoder(Surface surface) {
+        GlEncoder(Surface surface, int viewportW, int viewportH) {
             float[] quad={
                 -1f,-1f, 0f,1f,
                  1f,-1f, 1f,1f,
@@ -99,7 +99,7 @@ final class FastVideoExporter {
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_MAG_FILTER,GLES20.GL_LINEAR);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_CLAMP_TO_EDGE);
             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_CLAMP_TO_EDGE);
-            GLES20.glViewport(0,0,VIDEO_W,VIDEO_H);
+            GLES20.glViewport(0,0,viewportW,viewportH);
         }
         private int shader(int kind,String source) {
             int obj=GLES20.glCreateShader(kind);
@@ -196,10 +196,14 @@ final class FastVideoExporter {
         throw new IllegalStateException("Não há encoder H.264 acelerado com entrada Surface",last);
     }
     static Uri export(Context ctx,List<RaceEngine.Racer> racers,int track,int mode,long seed,
-                      VideoExporter.Progress progress,AtomicBoolean cancel)throws Exception{
+                      boolean horizontal16x9,VideoExporter.Progress progress,AtomicBoolean cancel)throws Exception{
         if(Build.VERSION.SDK_INT<29)throw new IllegalStateException("Exportação acelerada requer Android 10+");
         progress.stage("Aceleração por GPU e codificador H.264");
-        MediaFormat format=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,VIDEO_W,VIDEO_H);
+        final int outW=horizontal16x9?VIDEO_H:VIDEO_W;
+        final int outH=horizontal16x9?VIDEO_W:VIDEO_H;
+        final int renW=horizontal16x9?RENDER_H:RENDER_W;
+        final int renH=horizontal16x9?RENDER_W:RENDER_H;
+        MediaFormat format=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,outW,outH);
         format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
         format.setInteger(MediaFormat.KEY_BIT_RATE,3000000);
         format.setInteger(MediaFormat.KEY_FRAME_RATE,FPS);
@@ -216,7 +220,7 @@ final class FastVideoExporter {
         try{
             codec=selectHardwareEncoder(format);
             input=codec.createInputSurface();
-            gl=new GlEncoder(input);
+            gl=new GlEncoder(input,outW,outH);
             codec.start();
             started=true;
             ContentResolver resolver=ctx.getContentResolver();
@@ -230,35 +234,35 @@ final class FastVideoExporter {
             descriptor=resolver.openFileDescriptor(uri,"rw");
             if(descriptor==null)throw new IllegalStateException("Sem acesso ao arquivo MP4");
             muxer=new MediaMuxer(descriptor.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
-            RaceEngine race=mode==0?new RaceEngine(racers,track,seed):null;
+            SimpleMarbleEngine simple=mode==0?new SimpleMarbleEngine(racers,track,seed):null;
             ModeEngine mini=mode==0?null:new ModeEngine(racers,mode-1,seed);
             if(mini!=null && mini.coreBattle!=null){
                 android.content.SharedPreferences scores=ctx.getSharedPreferences("core_score_v1",0);
                 mini.coreBattle.winTotals[0]=scores.getInt("blue",0);
                 mini.coreBattle.winTotals[1]=scores.getInt("red",0);
             }
-            RaceRenderer renderer=new RaceRenderer();
+            SimpleMarbleRenderer simpleRenderer=new SimpleMarbleRenderer();
             ModeRenderer modeRenderer=new ModeRenderer();
-            if(race!=null)race.running=true;
+            if(simple!=null)simple.running=true;
             if(mini!=null)mini.running=true;
-            bitmap=Bitmap.createBitmap(RENDER_W,RENDER_H,Bitmap.Config.ARGB_8888);
+            bitmap=Bitmap.createBitmap(renW,renH,Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             int podium=0,frameCount=0;
-            // Selected mode 3 is Core Destruction: up to 120 seconds plus a 2.4s destruction animation.
-            final int maxFrames=(mode==3?125:(mode==0||mode==1?70:45))*FPS;
+            // Selected mode 3 is Core Destruction; mode 6 is MIKAN Elimination; mode 0 is Simple Marble Race.
+            final int maxFrames=(mode==3?125:(mode==6||mode==0?85:(mode==1?70:45)))*FPS;
             for(int frame=0;frame<maxFrames;frame++){
                 if(cancel.get())throw new InterruptedException("Exportação cancelada");
-                if(race!=null){race.advance(1f/FPS);renderer.render(canvas,race,true);}
+                if(simple!=null){simple.advance(1f/FPS);simpleRenderer.render(canvas,simple,true,true);}
                 else{mini.advance(1f/FPS);modeRenderer.render(canvas,mini,true);}
                 drain(codec,muxer,state,info,false);
                 gl.draw(bitmap,frame);
                 drain(codec,muxer,state,info,false);
                 frameCount=frame+1;
                 if(frame%12==0)progress.update(Math.min(99,(int)(100L*frameCount/maxFrames)));
-                boolean classicDone=race!=null&&race.finished==race.balls.size()&&race.elapsed>=10;
+                boolean classicDone=simple!=null&&simple.finished==simple.marbles.size()&&simple.elapsed>=8;
                 boolean miniDone=mini!=null&&mini.winner()!=null&&mini.elapsed>=5
-                        &&(mini.mode<=ModeEngine.CORE||mini.finished==mini.orbs.size());
+                        &&(mini.mode<=ModeEngine.CORE||mini.mode==ModeEngine.MIKAN_ELIM||mini.finished==mini.orbs.size());
                 if(classicDone||miniDone){
                     if(++podium>=45)break;
                 }else podium=0;

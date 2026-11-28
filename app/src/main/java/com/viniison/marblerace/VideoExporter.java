@@ -36,18 +36,18 @@ final class VideoExporter {
     }
     private static int clamp(int v){return Math.max(0,Math.min(255,v));}
     // Write YUV_420_888 using the actual plane row and pixel strides.
-    private static void writeImage(Image image,int[] pixels) {
+    private static void writeImage(Image image,int[] pixels,int outW,int outH) {
         Image.Plane[] planes=image.getPlanes();
         if(planes.length<3)throw new IllegalStateException("Codificador YUV não suportado");
         ByteBuffer yy=planes[0].getBuffer(),uu=planes[1].getBuffer(),vv=planes[2].getBuffer();
         int ys=planes[0].getRowStride(),yp=planes[0].getPixelStride();
         int us=planes[1].getRowStride(),up=planes[1].getPixelStride();
         int vs=planes[2].getRowStride(),vp=planes[2].getPixelStride();
-        for(int y=0;y<HEIGHT;y++) {
-            int src=y*WIDTH;
+        for(int y=0;y<outH;y++) {
+            int src=y*outW;
             int row=y*ys;
             int cu=y/2*us,cv=y/2*vs;
-            for(int x=0;x<WIDTH;x++){
+            for(int x=0;x<outW;x++){
                 int argb=pixels[src+x];
                 int r=(argb>>16)&255,g=(argb>>8)&255,b=argb&255;
                 yy.put(row+x*yp,(byte)((77*r+150*g+29*b)>>8));
@@ -86,7 +86,7 @@ final class VideoExporter {
         }
     }
     static Uri export(Context ctx,List<RaceEngine.Racer> racers,int track,int mode,long seed,
-                      String musicUri,Progress progress,AtomicBoolean cancel)throws Exception{
+                      boolean horizontal16x9,String musicUri,Progress progress,AtomicBoolean cancel)throws Exception{
         final boolean hasMusic=musicUri!=null&&!musicUri.isEmpty();
         Progress videoProgress=hasMusic?new Progress(){
             @Override public void update(int pct){progress.update(Math.min(92,pct*92/100));}
@@ -95,14 +95,14 @@ final class VideoExporter {
         }:progress;
         Uri video;
         try {
-            video=FastVideoExporter.export(ctx,racers,track,mode,seed,videoProgress,cancel);
+            video=FastVideoExporter.export(ctx,racers,track,mode,seed,horizontal16x9,videoProgress,cancel);
         }catch(InterruptedException cancelled){
             throw cancelled;
         }catch(Exception gpuError){
             if(cancel.get())throw new InterruptedException("Exportação cancelada");
             progress.stage("Modo compatibilidade • sem GPU");
             videoProgress.update(0);
-            video=exportSoftware(ctx,racers,track,mode,seed,videoProgress,cancel);
+            video=exportSoftware(ctx,racers,track,mode,seed,horizontal16x9,videoProgress,cancel);
         }
         if(!hasMusic)return video;
         if(cancel.get()){
@@ -136,8 +136,10 @@ final class VideoExporter {
             if(converted!=null)converted.delete();
         }
     }
-    private static Uri exportSoftware(Context ctx,List<RaceEngine.Racer> racers,int track,int mode,long seed,Progress progress,AtomicBoolean cancel)throws Exception {
+    private static Uri exportSoftware(Context ctx,List<RaceEngine.Racer> racers,int track,int mode,long seed,boolean horizontal16x9,Progress progress,AtomicBoolean cancel)throws Exception {
         if(Build.VERSION.SDK_INT<29)throw new Exception("A exportação requer Android 10 ou mais recente.");
+        final int outW=horizontal16x9?HEIGHT:WIDTH;
+        final int outH=horizontal16x9?WIDTH:HEIGHT;
         ContentResolver resolver=ctx.getContentResolver();
         ContentValues val=new ContentValues();
         val.put(MediaStore.Video.Media.DISPLAY_NAME,"MarbleRace_"+System.currentTimeMillis()+".mp4");
@@ -157,7 +159,7 @@ final class VideoExporter {
             if(fd==null)throw new Exception("Falha ao criar arquivo de vídeo");
             muxer=new MediaMuxer(fd.getFileDescriptor(),MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             output=new Output(muxer);
-            MediaFormat format=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,WIDTH,HEIGHT);
+            MediaFormat format=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,outW,outH);
             format.setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
             format.setInteger(MediaFormat.KEY_BIT_RATE,3200000);
             format.setInteger(MediaFormat.KEY_FRAME_RATE,FPS);
@@ -165,30 +167,30 @@ final class VideoExporter {
             codec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
             codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
             codec.start();
-            RaceEngine race=mode==0?new RaceEngine(racers,track,seed):null;
+            SimpleMarbleEngine simple=mode==0?new SimpleMarbleEngine(racers,track,seed):null;
             ModeEngine mini=mode!=0?new ModeEngine(racers,mode-1,seed):null;
             if(mini!=null && mini.coreBattle!=null){
                 android.content.SharedPreferences scores=ctx.getSharedPreferences("core_score_v1",0);
                 mini.coreBattle.winTotals[0]=scores.getInt("blue",0);
                 mini.coreBattle.winTotals[1]=scores.getInt("red",0);
             }
-            RaceRenderer renderer=new RaceRenderer();
+            SimpleMarbleRenderer simpleRenderer=new SimpleMarbleRenderer();
             ModeRenderer gameRenderer=new ModeRenderer();
-            if(race!=null)race.running=true;
+            if(simple!=null)simple.running=true;
             if(mini!=null)mini.running=true;
-            bitmap=Bitmap.createBitmap(WIDTH,HEIGHT,Bitmap.Config.ARGB_8888);
+            bitmap=Bitmap.createBitmap(outW,outH,Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);
-            int[] pixels=new int[WIDTH*HEIGHT];
+            int[] pixels=new int[outW*outH];
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             int lastFrame=0;
             int podiumFrames=0;
-            // Selected mode 3 is Core Destruction: up to 120 seconds plus a 2.4s destruction animation.
-            final int maxFrames=(mode==3?125:(mode==0||mode==1?70:45))*FPS;
+            // Selected mode 3 is Core Destruction; mode 6 is MIKAN Elimination; mode 0 is Simple Marble Race.
+            final int maxFrames=(mode==3?125:(mode==6||mode==0?85:(mode==1?70:45)))*FPS;
             for(int frame=0;frame<maxFrames;frame++) {
                 if(cancel.get())throw new InterruptedException("Exportação cancelada");
-                if(race!=null){race.advance(1f/FPS);renderer.render(canvas,race,true);}
+                if(simple!=null){simple.advance(1f/FPS);simpleRenderer.render(canvas,simple,true,true);}
                 else{mini.advance(1f/FPS);gameRenderer.render(canvas,mini,true);}
-                bitmap.getPixels(pixels,0,WIDTH,0,0,WIDTH,HEIGHT);
+                bitmap.getPixels(pixels,0,outW,0,0,outW,outH);
                 int input=-1,attempts=0;
                 while(input<0) {
                     input=codec.dequeueInputBuffer(10000);
@@ -199,14 +201,14 @@ final class VideoExporter {
                 }
                 Image inputImage=codec.getInputImage(input);
                 if(inputImage==null)throw new Exception("O aparelho não suporta a exportação de quadros YUV");
-                try{writeImage(inputImage,pixels);}finally{inputImage.close();}
-                codec.queueInputBuffer(input,0,WIDTH*HEIGHT*3/2,frame*1000000L/FPS,0);
+                try{writeImage(inputImage,pixels,outW,outH);}finally{inputImage.close();}
+                codec.queueInputBuffer(input,0,outW*outH*3/2,frame*1000000L/FPS,0);
                 drain(codec,output,info,false);
                 lastFrame=frame+1;
                 if(frame%15==0)progress.update(Math.min(99,(int)((frame+1)*100f/maxFrames)));
-                boolean classicFinished=race!=null && race.finished==race.balls.size() && race.elapsed>=10;
+                boolean classicFinished=simple!=null && simple.finished==simple.marbles.size() && simple.elapsed>=8;
                 boolean modeFinished=mini!=null && mini.winner()!=null && mini.elapsed>=5
-                    && (mini.mode<=ModeEngine.CORE||mini.finished==mini.orbs.size());
+                    && (mini.mode<=ModeEngine.CORE||mini.mode==ModeEngine.MIKAN_ELIM||mini.finished==mini.orbs.size());
                 // Leave the finish/podium visible for 1.5 seconds in exported Shorts.
                 if(classicFinished||modeFinished) {
                     podiumFrames++;
