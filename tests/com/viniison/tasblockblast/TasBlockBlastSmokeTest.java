@@ -131,13 +131,14 @@ public final class TasBlockBlastSmokeTest {
                 BitboardSolver.MODE_WORLD_RECORD);
         assertTrue(p2.completeTraySolved && p2.moves.size() == 2, "2-piece tray solve failed");
 
-        // Impossible full 3-piece tray (only 1 single empty cell on entire board!) -> must still play 1x1!
-        long almostFull = ~1L; // Only (0,0) empty!
-        BitboardSolver.SolvePlan pPartial = solver.solve(almostFull,
+        // Truly impossible full 3-piece tray: checkerboard has 4 blocks/row & 4/col so 1x1 clears 0 lines and 3x3 never fits!
+        long checkerboard = 0x55AA55AA55AA55AAL;
+        BitboardSolver.SolvePlan pPartial = solver.solve(checkerboard,
                 new BlockShape[]{ BlockShape.getCanonical(10), BlockShape.getCanonical(0), BlockShape.getCanonical(10) },
                 0, 0, BitboardSolver.MODE_WORLD_RECORD);
         assertTrue(!pPartial.completeTraySolved && pPartial.moves.size() == 1
-                && pPartial.moves.get(0).slotIndex == 1, "Partial fallback failed");
+                && pPartial.moves.get(0).slotIndex == 1,
+                "Partial fallback failed: complete=" + pPartial.completeTraySolved + " size=" + pPartial.moves.size());
         System.out.println("[OK] 1-piece, 2-piece, and partial fallback solves verified.");
     }
 
