@@ -159,14 +159,14 @@ export const CharacterEditorModal: React.FC<Props> = ({
                 style={{
                   borderColor: color,
                   boxShadow: `0 0 24px ${color}66`,
-                  backgroundColor: '#111827',
+                  backgroundColor: imageUrl ? '#F8FAFC' : '#111827',
                 }}
               >
                 {imageUrl ? (
                   <img
                     src={imageUrl}
                     alt={name}
-                    className="w-full h-full object-cover pointer-events-none"
+                    className="w-full h-full object-contain object-top pointer-events-none"
                     style={{
                       transform: `scale(${cropZoom}) translate(${cropX * 28}%, ${cropY * 28}%)`,
                     }}
@@ -351,7 +351,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
                       onClick={() => void applyOnlineImage(item)}
                       className="group relative bg-[#151F30] rounded-xl overflow-hidden border border-slate-700/80 hover:border-amber-400 transition text-left"
                     >
-                      <div className="aspect-square w-full bg-slate-900 overflow-hidden">
+                      <div className="aspect-square w-full bg-slate-100 p-1 overflow-hidden">
                         <img
                           src={item.thumbUrl}
                           alt={item.title}
@@ -361,7 +361,7 @@ export const CharacterEditorModal: React.FC<Props> = ({
                             const btn = e.currentTarget.closest('button');
                             if (btn) btn.style.display = 'none';
                           }}
-                          className="w-full h-full object-cover group-hover:scale-105 transition"
+                          className="w-full h-full object-contain object-top group-hover:scale-105 transition"
                         />
                       </div>
                       <div className="p-1.5">

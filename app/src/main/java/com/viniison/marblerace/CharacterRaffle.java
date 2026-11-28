@@ -3,7 +3,11 @@ package com.viniison.marblerace;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -389,17 +393,9 @@ final class CharacterRaffle {
                                     bmp = OnlineImageSearch.download(cand.thumb);
                                 }
                                 if (bmp != null && bmp.getWidth() > 8 && bmp.getHeight() > 8) {
-                                    // Center-crop square so faces fill the round marble cleanly!
-                                    int side = Math.min(bmp.getWidth(), bmp.getHeight());
-                                    int ox = (bmp.getWidth() - side) / 2;
-                                    int oy = bmp.getHeight() > bmp.getWidth()
-                                        ? Math.max(0, (int) ((bmp.getHeight() - side) * 0.2f))
-                                        : (bmp.getHeight() - side) / 2;
-                                    Bitmap cropped = Bitmap.createBitmap(bmp, ox, oy, side, side);
-                                    int outSz = Math.min(384, side);
-                                    Bitmap scaled = Bitmap.createScaledBitmap(cropped, outSz, outSz, true);
+                                    Bitmap scaled = framePortraitForMarble(bmp);
 
-                                    File out = new File(dir, "avatar_auto_" + System.nanoTime() + "_" + i + ".png");
+                                    File out = new File(dir, "avatar_v32_" + System.nanoTime() + "_" + i + ".png");
                                     try (FileOutputStream fos = new FileOutputStream(out)) {
                                         scaled.compress(Bitmap.CompressFormat.PNG, 100, fos);
                                     }
@@ -431,5 +427,54 @@ final class CharacterRaffle {
                 });
             });
         }
+    }
+
+    /**
+     * Frames both transparent character renders (Mario, Sonic, SpongeBob, Pikachu, McQueen)
+     * and opaque anime/hero portraits cleanly onto a bright 384x384 sticker square!
+     */
+    public static Bitmap framePortraitForMarble(Bitmap src) {
+        final int SIZE = 384;
+        Bitmap out = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        canvas.drawColor(0xFFF8FAFC); // Crisp sticker white backdrop so dark hair/ears pop!
+
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        int w = src.getWidth();
+        int h = src.getHeight();
+
+        // Detect if corner pixels are transparent (cutout PNG character render)
+        boolean hasTransparentBg = src.hasAlpha() && (
+            Color.alpha(src.getPixel(0, 0)) < 40 ||
+            Color.alpha(src.getPixel(w - 1, 0)) < 40
+        );
+
+        if (hasTransparentBg) {
+            if (h > w * 1.38f) {
+                // Tall standing cutout (e.g. Goku, Luigi, Woody): zoom slightly onto upper 72% (head & chest!)
+                int cropH = Math.max(w, Math.round(h * 0.72f));
+                float scale = (SIZE * 0.90f) / Math.max(w, cropH);
+                float dw = w * scale;
+                float dh = cropH * scale;
+                float dx = (SIZE - dw) * 0.5f;
+                float dy = (SIZE - dh) * 0.5f;
+                canvas.drawBitmap(src, new Rect(0, 0, w, cropH), new RectF(dx, dy, dx + dw, dy + dh), p);
+            } else {
+                // Wide or square cutout (McQueen, Pikachu, SpongeBob, Sonic): contain cleanly with 6% margin!
+                float scale = (SIZE * 0.88f) / Math.max(w, h);
+                float dw = w * scale;
+                float dh = h * scale;
+                float dx = (SIZE - dw) * 0.5f;
+                float dy = (SIZE - dh) * 0.5f;
+                canvas.drawBitmap(src, null, new RectF(dx, dy, dx + dw, dy + dh), p);
+            }
+        } else {
+            // Opaque portrait photo (MyAnimeList / Superhero comic art): top-biased cover crop onto face!
+            int side = Math.min(w, h);
+            int ox = (w - side) / 2;
+            int oy = h > w ? Math.max(0, Math.round((h - side) * 0.08f)) : 0;
+            canvas.drawBitmap(src, new Rect(ox, oy, ox + side, oy + side), new RectF(0, 0, SIZE, SIZE), p);
+        }
+        return out;
     }
 }

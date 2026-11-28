@@ -701,7 +701,8 @@ public final class MainActivity extends Activity {
                         break;
                     case 1:
                         new OnlineImageSearch(this, io).open(racer.name, (bitmap, title) -> {
-                            new PortraitCropper(this, bitmap, cut -> saveAvatarAsync(racer, cut)).show();
+                            Bitmap cleanBmp = CharacterRaffle.framePortraitForMarble(bitmap);
+                            new PortraitCropper(this, cleanBmp, cut -> saveAvatarAsync(racer, cut)).show();
                         });
                         break;
                     case 2:
@@ -774,7 +775,18 @@ public final class MainActivity extends Activity {
                     toast("Digite um nome.");
                     return;
                 }
-                racer.name = n.length() > 24 ? n.substring(0, 24) : n;
+                String oldName = racer.name;
+                String newName = n.length() > 24 ? n.substring(0, 24) : n;
+                racer.name = newName;
+                boolean wasAutoOrEmpty = racer.avatar == null
+                    || racer.imagePath == null
+                    || racer.imagePath.isEmpty()
+                    || racer.imagePath.contains("avatar_v32_")
+                    || racer.imagePath.contains("avatar_auto_");
+                if (!newName.equalsIgnoreCase(oldName) && wasAutoOrEmpty) {
+                    racer.avatar = null;
+                    racer.imagePath = "";
+                }
                 refresh();
                 if (racer.avatar == null) {
                     autoLoadMissingAvatars();
@@ -966,13 +978,20 @@ public final class MainActivity extends Activity {
 
     private void loadRacers() {
         try {
-            String stored = getPreferences(0).getString("racers_v4", "");
-            if (stored.isEmpty()) stored = getPreferences(0).getString("racers_v1", "");
+            String stored = getPreferences(0).getString("racers_v5_accurate", "");
+            if (stored.isEmpty()) {
+                // Migrate names from v4, but discard inaccurate v3.1 auto-downloaded avatars
+                stored = getPreferences(0).getString("racers_v4", "");
+            }
             if (!stored.isEmpty()) {
                 JSONArray a = new JSONArray(stored);
                 for (int i = 0; i < a.length() && i < 24; i++) {
                     JSONObject o = a.getJSONObject(i);
                     String path = o.optString("path", "");
+                    // Discard old v3.1 inaccurate auto-portraits so v3.2 downloads 100% accurate ones!
+                    if (path.contains("avatar_auto_") || path.contains("avatar_raffle_")) {
+                        path = "";
+                    }
                     Bitmap b = path.isEmpty() ? null : BitmapFactory.decodeFile(path);
                     int fallbackColor = SimpleMarbleEngine.VIBRANT_PALETTE[i % SimpleMarbleEngine.VIBRANT_PALETTE.length];
                     racers.add(new RaceEngine.Racer(
@@ -1009,7 +1028,7 @@ public final class MainActivity extends Activity {
                 o.put("color", r.color);
                 array.put(o);
             }
-            getPreferences(0).edit().putString("racers_v4", array.toString()).apply();
+            getPreferences(0).edit().putString("racers_v5_accurate", array.toString()).apply();
             ArrayList<RaceEngine.Racer> snapshot = new ArrayList<>(racers);
             final int mode = selectedMode, track = selectedTrack;
             autoSaveQueue.execute(() -> {

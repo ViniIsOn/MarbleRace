@@ -339,6 +339,8 @@ public final class SimpleMarbleRenderer {
 
         Bitmap avatar = m.racer.avatar;
         if (avatar != null && !avatar.isRecycled() && avatar.getWidth() > 0 && avatar.getHeight() > 0) {
+            paint.setColor(0xFFF8FAFC);
+            c.drawCircle(x, y, r - 2f, paint);
             BitmapShader sh = new BitmapShader(avatar, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
             Matrix mat = new Matrix();
             float sc = Math.max((r * 2f) / avatar.getWidth(), (r * 2f) / avatar.getHeight());
@@ -347,6 +349,7 @@ public final class SimpleMarbleRenderer {
             sh.setLocalMatrix(mat);
             paint.reset();
             paint.setAntiAlias(true);
+            paint.setFilterBitmap(true);
             paint.setShader(sh);
             c.drawCircle(x, y, r - 2f, paint);
             paint.setShader(null);

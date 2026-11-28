@@ -160,7 +160,7 @@ export const CHARACTER_CATALOG: CharacterPreset[] = [
   { name: 'Flash', category: 'herois', franchise: 'DC Comics', color: '#FF2E2E', wikiEn: 'Flash (DC Comics character)', wikiPt: 'Flash (DC Comics)' },
   { name: 'Mulher-Maravilha', category: 'herois', franchise: 'DC Comics', color: '#FFB800', wikiEn: 'Wonder Woman', wikiPt: 'Mulher-Maravilha' },
   { name: 'Coringa', category: 'herois', franchise: 'DC Comics', color: '#39FF14', wikiEn: 'Joker (character)', wikiPt: 'Coringa (DC Comics)' },
-  { name: 'Invencível', category: 'herois', franchise: 'Invincible', color: '#FFE600', wikiEn: 'Invincible (comics)', wikiPt: 'Invincible (quadrinhos)' },
+  { name: 'Invencível', category: 'herois', franchise: 'Invincible', color: '#FFE600', wikiEn: 'Invincible (character)', wikiPt: 'Invincible (quadrinhos)' },
   { name: 'Omni-Man', category: 'herois', franchise: 'Invincible', color: '#FF2E2E', wikiEn: 'Omni-Man', wikiPt: 'Omni-Man' },
 ];
 

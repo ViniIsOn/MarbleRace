@@ -43,7 +43,8 @@ import { CharacterEditorModal } from './components/CharacterEditorModal';
 import { RaffleAndImportModal } from './components/RaffleAndImportModal';
 import { PostingKitModal } from './components/PostingKitModal';
 
-const STORAGE_KEY = 'marblelab_simple_mikan_racers_v4';
+const STORAGE_KEY = 'marblelab_simple_mikan_racers_v5_accurate';
+const LEGACY_V4_KEY = 'marblelab_simple_mikan_racers_v4';
 
 const INITIAL_NAMES = [
   'Goku',
@@ -54,7 +55,7 @@ const INITIAL_NAMES = [
   'Homem-Aranha',
   'Naruto',
   'Pikachu',
-  'Mickey',
+  'Mickey Mouse',
   'Batman',
   'Luffy',
   'Relâmpago McQueen',
@@ -114,6 +115,17 @@ export function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length >= 2) return parsed;
+      }
+      // Migrate names/custom uploads from v4 while purging inaccurate v3.1 auto-URLs!
+      const legacy = localStorage.getItem(LEGACY_V4_KEY);
+      if (legacy) {
+        const parsed = JSON.parse(legacy);
+        if (Array.isArray(parsed) && parsed.length >= 2) {
+          return parsed.map((r: RacerConfig) => ({
+            ...r,
+            imageUrl: r.imageUrl?.startsWith('data:') ? r.imageUrl : undefined,
+          }));
+        }
       }
     } catch {
       // ignore
@@ -439,9 +451,20 @@ export function App() {
   };
 
   const handleSaveRacer = (updated: RacerConfig) => {
-    setRacers((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-    if (!updated.imageUrl) {
-      void fetchMissingPhotos([updated], false);
+    const prevRacer = racers.find((r) => r.id === updated.id);
+    const renamedWithOldAutoImg =
+      prevRacer &&
+      prevRacer.name.trim().toLowerCase() !== updated.name.trim().toLowerCase() &&
+      prevRacer.imageUrl === updated.imageUrl &&
+      !updated.imageUrl?.startsWith('data:');
+
+    const normalized: RacerConfig = renamedWithOldAutoImg
+      ? { ...updated, imageUrl: undefined }
+      : updated;
+
+    setRacers((prev) => prev.map((r) => (r.id === normalized.id ? normalized : r)));
+    if (!normalized.imageUrl) {
+      void fetchMissingPhotos([normalized], false);
     }
   };
 
@@ -475,7 +498,7 @@ export function App() {
                     <span className="text-amber-400">& MIKAN</span>
                   </h1>
                   <span className="hidden sm:inline-block px-2 py-0.5 rounded-md bg-lime-400/15 text-lime-300 border border-lime-400/30 text-[10px] font-black uppercase">
-                    v3.0 • Tela Limpa 👁
+                    v3.2 • Fotos Oficiais 🎯
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 hidden sm:block">
@@ -881,14 +904,14 @@ export function App() {
                       className="relative w-12 h-12 rounded-full overflow-hidden flex items-center justify-center border-[3px] mb-1 shadow-md"
                       style={{
                         borderColor: racer.color,
-                        backgroundColor: racer.color,
+                        backgroundColor: racer.imageUrl ? '#F8FAFC' : racer.color,
                       }}
                     >
                       {racer.imageUrl ? (
                         <img
                           src={racer.imageUrl}
                           alt={racer.name}
-                          className="w-full h-full object-cover"
+                          className="w-full h-full object-contain object-top"
                           style={{
                             transform: `scale(${racer.cropZoom || 1}) translate(${(racer.cropX || 0) * 25}%, ${(racer.cropY || 0) * 25}%)`,
                           }}

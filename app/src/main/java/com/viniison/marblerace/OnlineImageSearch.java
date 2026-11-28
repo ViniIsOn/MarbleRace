@@ -145,10 +145,10 @@ final class OnlineImageSearch {
             if (bmp != null) return bmp;
         } catch (Exception ignored) {}
 
-        // Fallback: wsrv.nl converts any remote image into clean 384x384 baseline JPEG
+        // Fallback: wsrv.nl converts any remote image into clean 384x384 PNG preserving alpha!
         if (!url.contains("wsrv.nl")) {
             String proxyUrl = "https://wsrv.nl/?url=" + URLEncoder.encode(url, "UTF-8")
-                + "&w=384&h=384&fit=cover&output=jpg";
+                + "&w=384&h=384&fit=contain&output=png";
             byte[] proxied = requestBytes(proxyUrl, 6 * 1024 * 1024);
             Bitmap bmp = decodeSampled(proxied);
             if (bmp != null) return bmp;

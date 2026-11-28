@@ -270,13 +270,14 @@ public final class ModeRenderer {
         disc(c,b.racer.color,x,y,rad);
         Bitmap avatar=b.racer.avatar;
         if(avatar!=null&&!avatar.isRecycled()&&avatar.getWidth()>0&&avatar.getHeight()>0){
+            disc(c,0xFFF8FAFC,x,y,rad-2);
             BitmapShader shader=new BitmapShader(avatar,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP);
             Matrix m=new Matrix();
             float sc=Math.max(rad*2/avatar.getWidth(),rad*2/avatar.getHeight());
             m.setScale(sc,sc);
             m.postTranslate(x-avatar.getWidth()*sc*.5f,y-avatar.getHeight()*sc*.5f);
             shader.setLocalMatrix(m);
-            paint.reset();paint.setAntiAlias(true);paint.setShader(shader);
+            paint.reset();paint.setAntiAlias(true);paint.setFilterBitmap(true);paint.setShader(shader);
             c.drawCircle(x,y,rad-2,paint);paint.setShader(null);
         }else{
             String name=b.racer.name;
