@@ -80,9 +80,10 @@ public final class MainActivity extends Activity {
             getWindow().setNavigationBarColor(0xFF0A1018);
         }
 
-        music = new MusicLibrary(this, io, () -> {
+        music = new MusicLibrary(this);
+        music.onUpdate(() -> {
             if (musicButton != null) {
-                musicButton.setText(music.count() == 0 ? "♫ MÚSICA" : "♫ MÚSICA (" + music.count() + ")");
+                musicButton.setText("♫ " + music.label());
             }
         });
 
@@ -250,8 +251,8 @@ public final class MainActivity extends Activity {
         LinearLayout tools = row();
         tools.setPadding(0, dp(6), 0, 0);
 
-        musicButton = actionBtn(music.count() == 0 ? "♫ MÚSICA" : "♫ MÚSICA (" + music.count() + ")", 0xFF152030, Color.WHITE, 10);
-        musicButton.setOnClickListener(v -> music.openDialog());
+        musicButton = actionBtn("♫ " + music.label(), 0xFF152030, Color.WHITE, 10);
+        musicButton.setOnClickListener(v -> music.showDialog());
         tools.addView(musicButton, new LinearLayout.LayoutParams(0, dp(32), 1));
 
         TextView newTrackBtn = actionBtn("↻ NOVO MAPA", 0xFF152030, 0xFF93C5FD, 10);
@@ -341,7 +342,7 @@ public final class MainActivity extends Activity {
             if (done) refresh();
             mini.running = true;
         }
-        music.playForRace();
+        music.play();
         syncOverlays();
         if (preview != null) preview.invalidate();
     }
@@ -424,36 +425,12 @@ public final class MainActivity extends Activity {
 
     private void openPostingKit() {
         String winnerName = racers.isEmpty() ? "CAMPEÃO" : racers.get(0).name;
-        float duration = 35f;
-        if (selectedMode == 0 && simpleRace != null) {
-            if (simpleRace.winner() != null) winnerName = simpleRace.winner().racer.name;
-            if (simpleRace.elapsed > 3f) duration = simpleRace.elapsed;
-        } else if (selectedMode != 0 && mini != null) {
-            if (mini.winner() != null) winnerName = mini.winner().name;
-            if (mini.elapsed > 3f) duration = mini.elapsed;
+        if (selectedMode == 0 && simpleRace != null && simpleRace.winner() != null) {
+            winnerName = simpleRace.winner().racer.name;
+        } else if (selectedMode != 0 && mini != null && mini.winner() != null) {
+            winnerName = mini.winner().name;
         }
-        Bitmap snap = null;
-        try {
-            int w = preview != null && preview.getWidth() > 0 ? preview.getWidth() : 720;
-            int h = preview != null && preview.getHeight() > 0 ? preview.getHeight() : 1280;
-            snap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(snap);
-            if (selectedMode == 0 && simpleRace != null && preview != null) {
-                preview.simpleRenderer.render(c, simpleRace, true, true);
-            } else if (mini != null && preview != null) {
-                preview.modeRenderer.render(c, mini, true);
-            }
-        } catch (Throwable ignored) {}
-
-        PostingKitDialog.show(
-            this,
-            racers,
-            winnerName,
-            modeName(),
-            duration,
-            horizontal16x9,
-            snap
-        );
+        new PostingKitDialog(this).show(racers, modeName(), winnerName, horizontal16x9);
     }
 
     private final class RaceView extends View {
