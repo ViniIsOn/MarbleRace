@@ -19,5 +19,6 @@ web/node_modules/
 web/dist/
 dist/
 .vite/
+*.tsbuildinfo
 *.log
 .DS_Store

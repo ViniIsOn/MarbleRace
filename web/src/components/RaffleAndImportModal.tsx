@@ -23,7 +23,7 @@ export const RaffleAndImportModal: React.FC<Props> = ({
 }) => {
   const [tab, setTab] = useState<'raffle' | 'bulk_names'>(initialTab);
   const [category, setCategory] = useState<CharacterCategory | 'todos'>('todos');
-  const [count, setCount] = useState<number>(8);
+  const [count, setCount] = useState<number>(12);
   const [autoPhotos, setAutoPhotos] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(false);
   const [progressText, setProgressText] = useState<string>('');
@@ -113,7 +113,7 @@ export const RaffleAndImportModal: React.FC<Props> = ({
       .split(/[\n,;]+/)
       .map((s) => s.trim())
       .filter(Boolean)
-      .slice(0, 20);
+      .slice(0, 24);
 
     if (rawNames.length < 2) {
       alert('Digite pelo menos 2 nomes (um por linha ou separados por vírgula)!');
@@ -252,7 +252,7 @@ export const RaffleAndImportModal: React.FC<Props> = ({
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  {[4, 6, 8, 10, 12, 16].map((n) => (
+                  {[6, 8, 12, 16, 20, 24].map((n) => (
                     <button
                       key={n}
                       type="button"

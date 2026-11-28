@@ -6,9 +6,16 @@ export type CharacterCategory =
   | 'herois'
   | 'personalizado';
 
-export type GameMode = 'elimination' | 'core' | 'worms' | 'classic';
+export type GameMode = 'simple' | 'elimination' | 'core' | 'worms' | 'classic';
 
 export type AspectRatioMode = '9:16' | '16:9';
+
+export type SimpleThemeId =
+  | 'pink_funnel'
+  | 'navy_plinko'
+  | 'sunny_orange'
+  | 'cosmic_zigzag'
+  | 'mikan_neon';
 
 export type ClassicTheme = 'mikan_dark' | 'cyber_neon' | 'lava_forge' | 'sky_circuit';
 

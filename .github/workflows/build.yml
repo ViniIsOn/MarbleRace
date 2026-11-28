@@ -61,10 +61,13 @@ jobs:
           javac -encoding UTF-8 -d "$RUNNER_TEMP/marble-physics" \
             tests/android/graphics/Bitmap.java \
             app/src/main/java/com/viniison/marblerace/RaceEngine.java \
+            app/src/main/java/com/viniison/marblerace/SimpleMarbleEngine.java \
             app/src/main/java/com/viniison/marblerace/MikanEliminationEngine.java \
             tests/com/viniison/marblerace/RaceEngineSmokeTest.java \
+            tests/com/viniison/marblerace/SimpleMarbleSmokeTest.java \
             tests/com/viniison/marblerace/MikanEliminationSmokeTest.java
           java -cp "$RUNNER_TEMP/marble-physics" com.viniison.marblerace.RaceEngineSmokeTest
+          java -cp "$RUNNER_TEMP/marble-physics" com.viniison.marblerace.SimpleMarbleSmokeTest
           java -cp "$RUNNER_TEMP/marble-physics" com.viniison.marblerace.MikanEliminationSmokeTest
 
       - name: Test 96 core battles, center symmetry and exact replay (up to 120s)

@@ -36,13 +36,15 @@ function slugHashtag(name: string): string {
 }
 
 const MODE_PT: Record<GameMode, string> = {
-  elimination: 'Corrida de Eliminação',
+  simple: 'Simple Marble Race (Funis & Plinko)',
+  elimination: 'Corrida de Eliminação MIKAN',
   core: 'Destruição de Núcleo (Guindaste)',
   worms: 'Corrida de Minhocas',
   classic: 'Mega Corrida de Obstáculos',
 };
 
 const MODE_EN: Record<GameMode, string> = {
+  simple: 'Simple Marble Race',
   elimination: 'Elimination Marble Race',
   core: 'Core Destruction Crane Game',
   worms: 'Elimination Worm Race',

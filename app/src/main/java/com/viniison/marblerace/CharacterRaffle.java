@@ -120,7 +120,7 @@ final class CharacterRaffle {
     private final Activity activity;
     private final ExecutorService io;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private int selectedCount = 8;
+    private int selectedCount = 12;
 
     CharacterRaffle(Activity activity, ExecutorService io) {
         this.activity = activity;
@@ -180,12 +180,12 @@ final class CharacterRaffle {
         LinearLayout counts = new LinearLayout(activity);
         counts.setOrientation(LinearLayout.HORIZONTAL);
         counts.setPadding(0, dp(12), 0, dp(10));
-        final int[] choices = {4, 6, 8};
+        final int[] choices = {6, 12, 16, 24};
         final TextView[] btns = new TextView[choices.length];
         for (int i = 0; i < choices.length; i++) {
             final int val = choices[i];
             TextView b = new TextView(activity);
-            b.setText(val + " Bolinhas");
+            b.setText(String.valueOf(val));
             b.setGravity(Gravity.CENTER);
             b.setTypeface(Typeface.DEFAULT_BOLD);
             b.setTextSize(13);
@@ -233,16 +233,16 @@ final class CharacterRaffle {
         box.setPadding(dp(20), dp(12), dp(20), dp(8));
 
         TextView info = new TextView(activity);
-        info.setText("Digite ou cole até 8 nomes (um por linha ou separados por vírgula):");
+        info.setText("Digite ou cole até 24 nomes (um por linha ou separados por vírgula):");
         info.setTextSize(13);
         info.setTextColor(0xFFCBD5E1);
         box.addView(info);
 
         EditText input = new EditText(activity);
         input.setMinLines(5);
-        input.setMaxLines(8);
+        input.setMaxLines(10);
         input.setGravity(Gravity.TOP | Gravity.START);
-        input.setText("Goku\nSonic\nBob Esponja\nMario\nShrek\nHomem-Aranha");
+        input.setText("Goku\nSonic\nBob Esponja\nMario\nShrek\nHomem-Aranha\nNaruto\nPikachu\nMickey\nBatman\nLuffy\nMcQueen");
         box.addView(input);
 
         CheckBox autoPhotos = new CheckBox(activity);
@@ -261,7 +261,7 @@ final class CharacterRaffle {
                 ArrayList<String> clean = new ArrayList<>();
                 for (String s : split) {
                     String t = s.trim();
-                    if (!t.isEmpty() && clean.size() < 8) clean.add(t);
+                    if (!t.isEmpty() && clean.size() < 24) clean.add(t);
                 }
                 if (clean.size() < 2) {
                     Toast.makeText(activity, "Digite pelo menos 2 nomes.", Toast.LENGTH_SHORT).show();
@@ -278,7 +278,7 @@ final class CharacterRaffle {
             if (category < 0 || e.category == category) pool.add(e);
         }
         Collections.shuffle(pool);
-        int limit = Math.min(8, Math.min(count, pool.size()));
+        int limit = Math.min(24, Math.min(count, pool.size()));
         List<Entry> chosen = pool.subList(0, limit);
 
         ArrayList<RaceEngine.Racer> racers = new ArrayList<>();
@@ -295,7 +295,7 @@ final class CharacterRaffle {
     private void buildFromNames(String[] names, boolean fetchPhotos, Callback callback) {
         ArrayList<RaceEngine.Racer> racers = new ArrayList<>();
         ArrayList<Entry> queries = new ArrayList<>();
-        for (int i = 0; i < Math.min(8, names.length); i++) {
+        for (int i = 0; i < Math.min(24, names.length); i++) {
             String nm = names[i].length() > 24 ? names[i].substring(0, 24) : names[i];
             racers.add(new RaceEngine.Racer(
                 nm, "", null, RaceEngine.PALETTE[i % RaceEngine.PALETTE.length]

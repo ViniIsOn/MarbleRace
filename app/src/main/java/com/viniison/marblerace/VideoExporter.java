@@ -167,16 +167,16 @@ final class VideoExporter {
             codec=MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
             codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);
             codec.start();
-            RaceEngine race=mode==0?new RaceEngine(racers,track,seed):null;
+            SimpleMarbleEngine simple=mode==0?new SimpleMarbleEngine(racers,track,seed):null;
             ModeEngine mini=mode!=0?new ModeEngine(racers,mode-1,seed):null;
             if(mini!=null && mini.coreBattle!=null){
                 android.content.SharedPreferences scores=ctx.getSharedPreferences("core_score_v1",0);
                 mini.coreBattle.winTotals[0]=scores.getInt("blue",0);
                 mini.coreBattle.winTotals[1]=scores.getInt("red",0);
             }
-            RaceRenderer renderer=new RaceRenderer();
+            SimpleMarbleRenderer simpleRenderer=new SimpleMarbleRenderer();
             ModeRenderer gameRenderer=new ModeRenderer();
-            if(race!=null)race.running=true;
+            if(simple!=null)simple.running=true;
             if(mini!=null)mini.running=true;
             bitmap=Bitmap.createBitmap(outW,outH,Bitmap.Config.ARGB_8888);
             Canvas canvas=new Canvas(bitmap);
@@ -184,11 +184,11 @@ final class VideoExporter {
             MediaCodec.BufferInfo info=new MediaCodec.BufferInfo();
             int lastFrame=0;
             int podiumFrames=0;
-            // Selected mode 3 is Core Destruction; mode 6 is MIKAN Elimination.
-            final int maxFrames=(mode==3?125:(mode==6?85:(mode==0||mode==1?70:45)))*FPS;
+            // Selected mode 3 is Core Destruction; mode 6 is MIKAN Elimination; mode 0 is Simple Marble Race.
+            final int maxFrames=(mode==3?125:(mode==6||mode==0?85:(mode==1?70:45)))*FPS;
             for(int frame=0;frame<maxFrames;frame++) {
                 if(cancel.get())throw new InterruptedException("Exportação cancelada");
-                if(race!=null){race.advance(1f/FPS);renderer.render(canvas,race,true);}
+                if(simple!=null){simple.advance(1f/FPS);simpleRenderer.render(canvas,simple,true,true);}
                 else{mini.advance(1f/FPS);gameRenderer.render(canvas,mini,true);}
                 bitmap.getPixels(pixels,0,outW,0,0,outW,outH);
                 int input=-1,attempts=0;
@@ -206,7 +206,7 @@ final class VideoExporter {
                 drain(codec,output,info,false);
                 lastFrame=frame+1;
                 if(frame%15==0)progress.update(Math.min(99,(int)((frame+1)*100f/maxFrames)));
-                boolean classicFinished=race!=null && race.finished==race.balls.size() && race.elapsed>=10;
+                boolean classicFinished=simple!=null && simple.finished==simple.marbles.size() && simple.elapsed>=8;
                 boolean modeFinished=mini!=null && mini.winner()!=null && mini.elapsed>=5
                     && (mini.mode<=ModeEngine.CORE||mini.mode==ModeEngine.MIKAN_ELIM||mini.finished==mini.orbs.size());
                 // Leave the finish/podium visible for 1.5 seconds in exported Shorts.
