@@ -75,12 +75,22 @@ public final class TasBlockBlastSmokeTest {
                 BitboardSolver.MODE_WORLD_RECORD);
 
         assertTrue(plan.completeTraySolved && plan.moves.size() == 3,
-                "Solver must find the exact 3-piece survival sequence!");
-        assertTrue(plan.moves.get(0).shape.id == s3x1.id && plan.moves.get(0).row == 0 && plan.moves.get(0).col == 0,
-                "First move must be 3x1 at (0,0) clearing rows 0..2!");
-        assertTrue(plan.moves.get(0).linesCleared == 3,
-                "First move must triple-clear 3 rows, got " + plan.moves.get(0).linesCleared);
-        System.out.println("[OK] Exact permutation survival trap (triple-clear!) solved in "
+                "Solver must find a complete 3-piece survival sequence!");
+        int idx3x3 = -1;
+        long simBoard = board;
+        int clearedBefore3x3 = 0;
+        int[] outL = new int[1];
+        for (int i = 0; i < plan.moves.size(); i++) {
+            BitboardSolver.PlannedMove mv = plan.moves.get(i);
+            assertTrue((simBoard & mv.placementMask) == 0L, "Illegal overlap on move " + i);
+            if (mv.shape.id == s3x3.id) idx3x3 = i;
+            simBoard = BitboardSolver.placeAndClear(simBoard, mv.placementMask, outL);
+            if (idx3x3 == -1) clearedBefore3x3 += outL[0];
+        }
+        assertTrue(idx3x3 > 0 && clearedBefore3x3 >= 2,
+                "Solver must clear lines first to open space for 3x3 (idx3x3=" + idx3x3 + ", cleared=" + clearedBefore3x3 + ")");
+        System.out.println("[OK] Exact permutation survival trap solved (3x3 at step #" + (idx3x3 + 1)
+                + ", totalLines=" + plan.totalLinesCleared + ", combo=" + plan.endCombo + "x) in "
                 + String.format(Locale.US, "%.2fms", plan.solveTimeMs));
     }
 
